@@ -492,7 +492,7 @@ export function ProjectsView({
 }: {
   brands: Row[];
   onOpenCharacterInMotion?: (characterId: number) => void;
-  onOpenInVideoStudio?: (characterId: number, animationId: number) => void;
+  onOpenInVideoStudio?: (characterId: number, animationId: number, projectId?: number) => void;
   onOpenInAssetLibrary?: () => void;
 }) {
   const [projects, setProjects] = useState<any[]>([]);
@@ -807,14 +807,14 @@ export function ProjectsView({
                         🎬 Animate Character
                       </button>
                     )}
-                    {char && anim && onOpenInVideoStudio && (
+                    {onOpenInVideoStudio && (
                       <button
                         type="button"
                         className="btn btn-gold"
-                        onClick={() => onOpenInVideoStudio(char.id, anim.id)}
+                        onClick={() => onOpenInVideoStudio(proj.characterId || (char ? char.id : 1), proj.animationId || (anim ? anim.id : 0), proj.id)}
                         style={{ fontSize: 11, padding: '5px 10px' }}
                       >
-                        📹 Compose Video
+                        📹 Open in Video Studio
                       </button>
                     )}
                     {onOpenInAssetLibrary && (

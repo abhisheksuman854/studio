@@ -1,0 +1,54 @@
+[
+  {
+    "candidate": "candidate_2_seed202",
+    "file_path": "/Users/abhisheksuman/Documents/GitHub/studio/docs/sprint6_1_2_evidence/candidates/candidate_2_seed202.png",
+    "seed": 202,
+    "sha256": "88f5d9a13e360a290ed4bd4c4d3631fee7797e06eeb8172221fa241034289baa",
+    "file_size": 1383906,
+    "dimensions": [
+      1024,
+      1024
+    ],
+    "denoise_seconds": 6.58,
+    "vae_seconds": 32.13,
+    "total_seconds": 38.98,
+    "mean_rgb": [
+      81.8,
+      69.73,
+      65.47
+    ],
+    "std_rgb": [
+      61.6,
+      52.16,
+      43.34
+    ],
+    "prompt": "Authentic studio portrait of Priya, 25-year-old South Asian woman, photorealistic human face, natural skin pores and subtle texture, warm brown almond eyes with crisp reflections, natural relaxed eyelids, realistic lip texture, dark wavy hair with natural hairline, wearing navy linen blazer, soft directional window lighting, 85mm f/1.8 lens",
+    "negative_prompt": "cartoon, 3d render, anime, cgi, doll, illustration, plastic skin, airbrushed, porcelain, oversized eyes, makeup, excessive kohl, artificial symmetry, blurry, deformed"
+  },
+  {
+    "candidate": "candidate_3_seed303",
+    "file_path": "/Users/abhisheksuman/Documents/GitHub/studio/docs/sprint6_1_2_evidence/candidates/candidate_3_seed303.png",
+    "seed": 303,
+    "sha256": "6a69368ed60ab218d18a62b6ae441461f13a054c018fdebe81afd2e1be899490",
+    "file_size": 1151514,
+    "dimensions": [
+      1024,
+      1024
+    ],
+    "denoise_seconds": 23.82,
+    "vae_seconds": 51.22,
+    "total_seconds": 75.23,
+    "mean_rgb": [
+      151.62,
+      135.68,
+      122.63
+    ],
+    "std_rgb": [
+      57.97,
+      54.62,
+      51.74
+    ],
+    "prompt": "Raw 35mm photograph of Priya, professional South Asian woman in her 20s, believable human facial anatomy, authentic skin tone with natural pores, expressive dark eyes, delicate natural eyelashes, realistic closed lips, wavy black hair, neutral studio background, balanced soft portrait lighting, photorealistic DSLR photography",
+    "negative_prompt": "cartoon, anime, 3d render, cgi, doll, airbrushed skin, plastic sheen, oversized cartoon eyes, exaggerated lips, heavy makeup, fake eyelashes, illustration, deformed, blur"
+  }
+]

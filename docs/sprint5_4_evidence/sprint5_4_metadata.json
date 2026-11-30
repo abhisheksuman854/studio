@@ -1,0 +1,62 @@
+{
+  "sprint": "5.4",
+  "document_id": "AURAVO-PRODUCT-SPRINT-5.4-METADATA",
+  "phase": "Animation Architecture Reassessment & Natural Wave Prototype",
+  "date": "2026-11-20",
+  "input_character": {
+    "character_name": "Aria Dev",
+    "source_file": "docs/sprint5_3_evidence/neutral_candidate_1.png",
+    "dimensions": [768, 1024],
+    "sha256": "653a7ccc88ba93d99464245d7b263524613f5aeeaca71953cfc2b4279c7fb884"
+  },
+  "prototype_implementation": {
+    "architecture": "Approach B (Layer Decomposition & Piece-Wise Rigid Kinematics)",
+    "layers": [
+      "Clean Inpainted Base Plate (Trouser hip & studio background)",
+      "Upper Arm Layer (Shoulder J0 to Elbow J1)",
+      "Forearm Layer (Elbow J1 to Wrist J2)",
+      "Hand Layer (Wrist J2 to Hand Tip J3)"
+    ],
+    "landmarks": {
+      "J0_shoulder": [300.0, 192.0],
+      "J1_elbow": [245.0, 348.0],
+      "J2_wrist": [315.0, 452.0],
+      "J3_hand_tip": [328.0, 545.0]
+    },
+    "articulation_angles": {
+      "shoulder_abduction_max_deg": -28.0,
+      "elbow_flexion_max_deg": -42.0,
+      "elbow_oscillation_deg": 14.0,
+      "wrist_oscillation_deg": 12.0
+    }
+  },
+  "output_video": {
+    "filename": "aria_natural_wave_sprint5_4.mp4",
+    "path": "docs/sprint5_4_evidence/aria_natural_wave_sprint5_4.mp4",
+    "dimensions": [768, 1024],
+    "fps": 30,
+    "duration_seconds": 2.0,
+    "frame_count": 60,
+    "file_size_bytes": 167540,
+    "sha256": "4be4313716bcb7e4449676dbb4840c3f5e1a50922e13233ec04d18070017a229",
+    "codec": "h264 (High Profile, yuv420p)"
+  },
+  "stability_metrics": {
+    "mean_facial_drift": 0.00670766,
+    "max_facial_drift": 0.01196892,
+    "torso_drift": 0.0,
+    "legs_drift": 0.0
+  },
+  "zero_cost_and_licence_compliance": {
+    "monetary_cost_spent": "$0.00",
+    "model_downloads": 0,
+    "external_network_requests": 0,
+    "models_used": [
+      {
+        "name": "Local Image & Layer Compositor (NumPy, Pillow, PyTorch, FFmpeg)",
+        "license": "BSD / MIT / LGPL",
+        "classification": "FREE_OPEN_SOURCE_LOCAL"
+      }
+    ]
+  }
+}

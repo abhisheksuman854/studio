@@ -1,0 +1,53 @@
+{
+  "phase": "Product Sprint 5.7",
+  "document_id": "AURAVO-SPRINT-5.7-DECISION-OPTIONS-MATRIX",
+  "evaluation_date": "2026-11-20",
+  "primary_recommendation": "OPTION_3_PAUSE_NEURAL_FULL_BODY_ANIMATION",
+  "final_status": "NO_VIABLE_PATH_IDENTIFIED",
+  "options": [
+    {
+      "option_id": "OPTION_1",
+      "name": "Continue with Local 2D Rigging / Mesh Deformation",
+      "feasibility_status": "REJECTED",
+      "commercial_licence_compatibility": "PASS",
+      "zero_cost_compliance": "PASS",
+      "apple_silicon_hardware_feasibility": "PASS",
+      "photorealistic_quality_potential": "FAIL_1_OUT_OF_5",
+      "anatomical_volumetric_rotation": "IMPOSSIBLE_IN_2D",
+      "disocclusion_handling": "FAILS_SMEARING_OR_CUTOUT_VOID",
+      "automated_ux_scalability": "POOR_REQUIRES_MANUAL_CALIBRATION",
+      "verdict": "REJECTED. Sprints 5.0 through 5.4 proved empirically that 2D coordinate displacement cannot overcome the planar ceiling to produce a natural, photorealistic human waving gesture."
+    },
+    {
+      "option_id": "OPTION_2",
+      "name": "Adopt a Different Verified Local Neural Animation Model",
+      "feasibility_status": "REJECTED_NO_QUALIFYING_CANDIDATE",
+      "commercial_licence_compatibility": "FAIL_ACROSS_VIABLE_MODELS",
+      "zero_cost_compliance": "PASS",
+      "apple_silicon_hardware_feasibility": "FAIL_ACROSS_HIGH_VRAM_MODELS",
+      "photorealistic_quality_potential": "HIGH_IF_HARDWARE_PERMITS",
+      "anatomical_volumetric_rotation": "NATIVE",
+      "disocclusion_handling": "GENERATIVE",
+      "evaluated_candidates": {
+        "Moore-AnimateAnyone": "BLOCKED_BY_WEIGHT_LICENCE (Issue #170 unverified) + CUDA/xformers locks",
+        "LivePortrait": "LICENCE_RESTRICTED (InsightFace non-commercial) + Face-only",
+        "Champ": "LICENCE_RESTRICTED (SMPL-X non-commercial) + High compute",
+        "Stable_Video_Diffusion": "DISQUALIFIED_ON_PRODUCT (Unconditioned I2V, cannot wave)",
+        "SCAIL-2": "BLOCKED_BY_HARDWARE (14B DiT requires 48-96 GB VRAM vs 18 GB Mac)"
+      },
+      "verdict": "REJECTED. Zero off-the-shelf models simultaneously satisfy commercial licensing, 18 GB Mac memory, zero monetary cost, and controllable full-body waving."
+    },
+    {
+      "option_id": "OPTION_3",
+      "name": "Pause Neural Full-Body Animation & Protect Core Product Value",
+      "feasibility_status": "SELECTED_PRIMARY_RECOMMENDATION",
+      "commercial_licence_compatibility": "PASS_PRESERVES_CLEAN_LEGAL_POSTURE",
+      "zero_cost_compliance": "PASS_PRESERVES_0_DOLLAR_POLICY",
+      "apple_silicon_hardware_feasibility": "PASS_WITHIN_M3_PRO_SPEC",
+      "engineering_effort": "LOW_TO_MODERATE",
+      "product_impact": "PROTECTS_WORKING_SPRINTS_1_THROUGH_4",
+      "strategic_pivot": "Retain Character Studio and Video Studio; pivot Motion Studio from impossible full-body waving toward dynamic visual storytelling, kinetic portraiture, camera staging, and multi-scene video sequencing using existing FFmpeg and SDXL engines.",
+      "verdict": "ACCEPTED. The only mature, honest engineering decision that stops wasted development velocity on physically and legally unviable paths."
+    }
+  ]
+}

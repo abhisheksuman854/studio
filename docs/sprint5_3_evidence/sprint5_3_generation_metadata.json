@@ -1,0 +1,90 @@
+{
+  "sprint": "5.3",
+  "document_id": "AURAVO-PRODUCT-SPRINT-5.3-METADATA",
+  "phase": "Neutral-Pose Character Foundation & Pose-Aware Animation Feasibility",
+  "license_audit_and_correction": {
+    "sdxl_lightning_license": "CreativeML Open RAIL++-M",
+    "sdxl_base_license": "CreativeML Open RAIL++-M",
+    "license_classification": "FREE_OPEN_SOURCE_LOCAL",
+    "correction_details": "Sprint 5.2 report incorrectly labeled SDXL-Lightning as Apache 2.0. As a distilled UNet derived from SDXL Base 1.0, ByteDance SDXL-Lightning inherits the CreativeML Open RAIL++-M license terms. Commercial deployment is permitted subject to Attachment A behavioral restrictions. Neither model provides blanket unrestricted commercial permission.",
+    "source_verification": "HuggingFace Hub model card and ByteDance release documentation (local cache snapshot c9a24f48e1c025556787b0c58dd67a091ece2e44)"
+  },
+  "candidates": [
+    {
+      "candidate_id": 1,
+      "filename": "neutral_candidate_1.png",
+      "seed": 707,
+      "sha256": "653a7ccc88ba93d99464245d7b263524613f5aeeaca71953cfc2b4279c7fb884",
+      "file_size_bytes": 733513,
+      "dimensions": [
+        768,
+        1024
+      ],
+      "model": "stabilityai/stable-diffusion-xl-base-1.0 + ByteDance/SDXL-Lightning",
+      "model_license": "CreativeML Open RAIL++-M (FREE_OPEN_SOURCE_LOCAL)"
+    },
+    {
+      "candidate_id": 2,
+      "filename": "neutral_candidate_2.png",
+      "seed": 808,
+      "sha256": "0c79c0eb2e35fdae0e28d13bef3fa68fba44f43f9a1c148592c9bf58e35ab2de",
+      "file_size_bytes": 809838,
+      "dimensions": [
+        768,
+        1024
+      ],
+      "model": "stabilityai/stable-diffusion-xl-base-1.0 + ByteDance/SDXL-Lightning",
+      "model_license": "CreativeML Open RAIL++-M (FREE_OPEN_SOURCE_LOCAL)"
+    },
+    {
+      "candidate_id": 3,
+      "filename": "neutral_candidate_3.png",
+      "seed": 909,
+      "sha256": "c9a762315203f1cef34ecca98fb49b1846b7d180ad609f0ffc0231ac63b9a4c6",
+      "file_size_bytes": 835370,
+      "dimensions": [
+        768,
+        1024
+      ],
+      "model": "stabilityai/stable-diffusion-xl-base-1.0 + ByteDance/SDXL-Lightning",
+      "model_license": "CreativeML Open RAIL++-M (FREE_OPEN_SOURCE_LOCAL)"
+    }
+  ],
+  "selected_candidate": {
+    "candidate_id": 1,
+    "seed": 707,
+    "filename": "neutral_candidate_1.png",
+    "rationale": "Full-body standing portrait with both arms completely relaxed at sides, visible gap between arm and torso, unobstructed view of shoulders, elbows, wrists, and open hands resting naturally on thighs. Highest compliance with neutral pose requirements."
+  },
+  "animation_asset": {
+    "filename": "aria_neutral_pose_wave_sprint5_3.mp4",
+    "dimensions": [
+      768,
+      1024
+    ],
+    "fps": 30,
+    "duration_seconds": 2.0,
+    "frame_count": 60,
+    "file_size_bytes": 156462,
+    "sha256": "ece2789b84bcd1c55ce9bd31e120fc6061efa5e2d00f7c23ecd208ee59fa4083",
+    "codec": "H.264 High Profile (yuv420p)",
+    "pose_landmarks": {
+      "right_shoulder_j0": [
+        300.0,
+        192.0
+      ],
+      "right_elbow_j1": [
+        245.0,
+        348.0
+      ],
+      "right_wrist_j2": [
+        315.0,
+        452.0
+      ],
+      "right_hand_tip_j3": [
+        328.0,
+        545.0
+      ]
+    }
+  }
+}

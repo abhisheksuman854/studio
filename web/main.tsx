@@ -5128,19 +5128,24 @@ function MotionStudio({
 // ==========================================
 // Video Studio: End-to-End Character Video Creation
 // ==========================================
+// Video Studio: Kinetic Portraiture & Video Composition (Sprint 5.8)
+// ==========================================
 function VideoStudio({
   brands,
   initialCharacterId,
   initialAnimationId,
+  initialProjectId,
   onGoToAssetLibrary,
   onAnimateMore,
 }: {
   brands: Row[];
   initialCharacterId?: number | null;
   initialAnimationId?: number | null;
+  initialProjectId?: number | null;
   onGoToAssetLibrary?: () => void;
   onAnimateMore?: (characterId: number) => void;
 }) {
+  const [studioMode, setStudioMode] = useState<'kinetic' | 'single'>('kinetic');
   const [selectedBrandId, setSelectedBrandId] = useState<number>(brands[0]?.id || 0);
   const [characters, setCharacters] = useState<Row[]>([]);
   const [selectedCharacter, setSelectedCharacter] = useState<any | null>(null);
@@ -5150,6 +5155,213 @@ function VideoStudio({
   const [canvasStyles, setCanvasStyles] = useState<any[]>([]);
   const [selectedAspectRatio, setSelectedAspectRatio] = useState<string>('9:16');
   const [selectedCanvasStyle, setSelectedCanvasStyle] = useState<string>('stage_matte');
+  const [savedVideos, setSavedVideos] = useState<any[]>([]);
+  const [activeModalVideo, setActiveModalVideo] = useState<any | null>(null);
+  const [statusAlert, setStatusAlert] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [progressMsg, setProgressMsg] = useState('');
+
+  // ----------------------------------------------------
+  // Kinetic Portraiture State (Sprint 5.8 & 5.9 Reusable Creator Workflow)
+  // ----------------------------------------------------
+  const [projectId, setProjectId] = useState<number | null>(initialProjectId || null);
+  const [projectName, setProjectName] = useState<string>('');
+  const [projectDescription, setProjectDescription] = useState<string>('');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('character_intro');
+  const [activeSceneIdx, setActiveSceneIdx] = useState<number>(0);
+  const [audioPreviewing, setAudioPreviewing] = useState<boolean>(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const STORY_TEMPLATE_OPTIONS = [
+    {
+      id: 'character_intro',
+      title: 'Template A: Character Intro',
+      badge: 'Persona Spotlight',
+      icon: '👤',
+      desc: 'Introduce character identity, spotlight qualities, and close with branded signature.',
+      structure: 'Intro (Push In) → Role & Qualities (Pan Right) → Closing Signature (Pull Out)',
+    },
+    {
+      id: 'product_presentation',
+      title: 'Template B: Product / Brand Presentation',
+      badge: 'Commercial Showcase',
+      icon: '💎',
+      desc: 'Presents the character as product ambassador, highlights key features, and drives engagement.',
+      structure: 'Brand Intro (Push In) → Feature Spotlight (Pan Left) → Call to Action (Pull Out)',
+    },
+    {
+      id: 'creative_story',
+      title: 'Template C: Creative Story',
+      badge: 'Evocative Narrative',
+      icon: '✨',
+      desc: 'Evocative atmospheric opening, emotional turning point, and horizon closing.',
+      structure: 'The Journey (Diagonal) → Narrative Moment (Subtle Float) → Beyond Horizon (Pull Out)',
+    },
+  ];
+
+  const generateScenesForCharacter = (tId: string, char: any) => {
+    const rawName = char?.name || 'Character';
+    const cleanName = rawName.split('"')[0].trim() || rawName;
+    const persona = char?.appearance ? char.appearance.split(',')[0].trim() : 'Digital Persona';
+    const quality = char?.personality ? char.personality.split(',')[0].trim() : 'Artistic Consistency';
+
+    if (tId === 'product_presentation') {
+      return [
+        {
+          id: 'scene-1',
+          title: 'Scene 1: Brand & Character Intro',
+          durationSec: 2.5,
+          cameraPreset: 'push_in',
+          titleText: `${cleanName} Presents`,
+          subtitleText: 'Next-Generation Digital Identity & Creative Precision',
+          titlePlacement: 'top',
+          subtitlePlacement: 'bottom',
+          showTitle: true,
+          showSubtitle: true,
+          boxStyle: 'pill',
+          transitionToNext: 'crossfade',
+        },
+        {
+          id: 'scene-2',
+          title: 'Scene 2: Feature & Value Spotlight',
+          durationSec: 3.0,
+          cameraPreset: 'pan_left',
+          titleText: 'Engineered for Excellence',
+          subtitleText: `${quality} • Built for High Dynamic Impact`,
+          titlePlacement: 'top',
+          subtitlePlacement: 'bottom',
+          showTitle: true,
+          showSubtitle: true,
+          boxStyle: 'pill',
+          transitionToNext: 'crossfade',
+        },
+        {
+          id: 'scene-3',
+          title: 'Scene 3: Closing Call to Action',
+          durationSec: 2.5,
+          cameraPreset: 'pull_out',
+          titleText: 'Experience the Vision',
+          subtitleText: 'Powered by Auravo Studio • Zero-Cost Production',
+          titlePlacement: 'bottom',
+          subtitlePlacement: 'bottom',
+          showTitle: true,
+          showSubtitle: true,
+          boxStyle: 'pill',
+          transitionToNext: 'fade_black',
+        },
+      ];
+    } else if (tId === 'creative_story') {
+      return [
+        {
+          id: 'scene-1',
+          title: 'Scene 1: Setting the Stage',
+          durationSec: 2.5,
+          cameraPreset: 'diagonal',
+          titleText: 'The Journey Begins',
+          subtitleText: `An evocative visual passage starring ${cleanName}`,
+          titlePlacement: 'top',
+          subtitlePlacement: 'bottom',
+          showTitle: true,
+          showSubtitle: true,
+          boxStyle: 'clean',
+          transitionToNext: 'crossfade',
+        },
+        {
+          id: 'scene-2',
+          title: 'Scene 2: Narrative Moment',
+          durationSec: 3.0,
+          cameraPreset: 'subtle_float',
+          titleText: 'A Moment in Time',
+          subtitleText: `${persona} • Where Art Meets Dynamic Motion`,
+          titlePlacement: 'center',
+          subtitlePlacement: 'bottom',
+          showTitle: true,
+          showSubtitle: true,
+          boxStyle: 'clean',
+          transitionToNext: 'crossfade',
+        },
+        {
+          id: 'scene-3',
+          title: 'Scene 3: Horizon & Reflection',
+          durationSec: 2.5,
+          cameraPreset: 'pull_out',
+          titleText: 'Beyond the Horizon',
+          subtitleText: 'Original Fictional Universe • Auravo Studio',
+          titlePlacement: 'bottom',
+          subtitlePlacement: 'bottom',
+          showTitle: true,
+          showSubtitle: true,
+          boxStyle: 'clean',
+          transitionToNext: 'fade_black',
+        },
+      ];
+    } else {
+      // Default character_intro
+      return [
+        {
+          id: 'scene-1',
+          title: 'Scene 1: Introduction',
+          durationSec: 2.5,
+          cameraPreset: 'push_in',
+          titleText: `Meet ${cleanName}`,
+          subtitleText: `${persona} • Autonomous Digital Creator`,
+          titlePlacement: 'top',
+          subtitlePlacement: 'bottom',
+          showTitle: true,
+          showSubtitle: true,
+          boxStyle: 'pill',
+          transitionToNext: 'crossfade',
+        },
+        {
+          id: 'scene-2',
+          title: 'Scene 2: In Focus',
+          durationSec: 3.0,
+          cameraPreset: 'pan_right',
+          titleText: `${cleanName} in Focus`,
+          subtitleText: `${quality} • Engineered with Character Consistency`,
+          titlePlacement: 'top',
+          subtitlePlacement: 'bottom',
+          showTitle: true,
+          showSubtitle: true,
+          boxStyle: 'pill',
+          transitionToNext: 'crossfade',
+        },
+        {
+          id: 'scene-3',
+          title: 'Scene 3: Closing Statement',
+          durationSec: 2.5,
+          cameraPreset: 'pull_out',
+          titleText: 'Crafted with Auravo Studio',
+          subtitleText: 'Zero-Cost Local Creative Production Engine',
+          titlePlacement: 'bottom',
+          subtitlePlacement: 'bottom',
+          showTitle: true,
+          showSubtitle: true,
+          boxStyle: 'pill',
+          transitionToNext: 'fade_black',
+        },
+      ];
+    }
+  };
+
+  const [kineticScenes, setKineticScenes] = useState<any[]>(() =>
+    generateScenesForCharacter('character_intro', { name: 'Aria Dev' })
+  );
+
+  const [kineticBgm, setKineticBgm] = useState<string>('auravo_ambient_lounge');
+  const [kineticBgmVolume, setKineticBgmVolume] = useState<number>(0.25);
+  const [previewingScene, setPreviewingScene] = useState(false);
+  const [composingKinetic, setComposingKinetic] = useState(false);
+  const [savingKinetic, setSavingKinetic] = useState(false);
+  const [exportingKinetic, setExportingKinetic] = useState(false);
+  const [activePreviewType, setActivePreviewType] = useState<'scene' | 'timeline'>('timeline');
+  const [kineticScenePreview, setKineticScenePreview] = useState<any | null>(null);
+  const [kineticTimelinePreview, setKineticTimelinePreview] = useState<any | null>(null);
+  const [characterLivingClips, setCharacterLivingClips] = useState<any[]>([]);
+  const [generatingLivingClip, setGeneratingLivingClip] = useState<boolean>(false);
+
+  // ----------------------------------------------------
+  // Single Animation Composer State (Sprint 4.1 Legacy)
+  // ----------------------------------------------------
   const [videoTitle, setVideoTitle] = useState<string>('');
   const [titleOverlay, setTitleOverlay] = useState<string>('');
   const [subtitleText, setSubtitleText] = useState<string>('');
@@ -5162,21 +5374,40 @@ function VideoStudio({
   const [composing, setComposing] = useState(false);
   const [composeStage, setComposeStage] = useState<number>(0);
   const [saving, setSaving] = useState(false);
-  const [progressMsg, setProgressMsg] = useState('');
-  const [statusAlert, setStatusAlert] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [previewResult, setPreviewResult] = useState<any | null>(null);
-  const [savedVideos, setSavedVideos] = useState<any[]>([]);
-  const [activeModalVideo, setActiveModalVideo] = useState<any | null>(null);
+
+  const CAMERA_PRESET_OPTIONS = [
+    { id: 'push_in', label: 'Push In (Cinematic Zoom In)', desc: 'Smooth forward zoom emphasizing character presence' },
+    { id: 'pull_out', label: 'Pull Out (Cinematic Zoom Out)', desc: 'Smooth retreat revealing character and framing' },
+    { id: 'pan_right', label: 'Pan Right (Horizontal Sweep)', desc: 'Smooth horizontal sweep across character composition' },
+    { id: 'pan_left', label: 'Pan Left (Horizontal Sweep)', desc: 'Smooth horizontal sweep from right to left' },
+    { id: 'pan_up', label: 'Pan Up (Vertical Pedestal)', desc: 'Upward sweep from posture to facial expression' },
+    { id: 'pan_down', label: 'Pan Down (Vertical Pedestal)', desc: 'Downward sweep establishing full silhouette' },
+    { id: 'diagonal', label: 'Diagonal (Dynamic Drift)', desc: 'Cinematic diagonal camera trajectory with subtle scale' },
+    { id: 'subtle_float', label: 'Subtle Float (Organic Motion)', desc: 'Continuous gentle breathing camera motion' },
+  ];
+
+  const TRANSITION_OPTIONS = [
+    { id: 'crossfade', label: 'Crossfade (Smooth Dissolve)', desc: '0.5s linear luminance cross-dissolve' },
+    { id: 'fade_black', label: 'Fade to Black (Cinematic Dip)', desc: 'Dip to deep slate black between scenes' },
+    { id: 'wipe_left', label: 'Wipe Left (Dynamic Slide)', desc: 'Smooth lateral transition wipe' },
+    { id: 'cut', label: 'Cut (Direct)', desc: 'Instantaneous direct scene cut' },
+  ];
 
   useEffect(() => {
     if (brands.length > 0 && !selectedBrandId) setSelectedBrandId(brands[0].id);
   }, [brands]);
 
   useEffect(() => {
-    api('GET', '/videos/presets').then((res) => {
+    api('GET', '/videos/kinetic/presets').then((res) => {
       if (res?.aspectRatios) setAspectRatios(res.aspectRatios);
       if (res?.canvasStyles) setCanvasStyles(res.canvasStyles);
-    }).catch(() => {});
+    }).catch(() => {
+      api('GET', '/videos/presets').then((res) => {
+        if (res?.aspectRatios) setAspectRatios(res.aspectRatios);
+        if (res?.canvasStyles) setCanvasStyles(res.canvasStyles);
+      }).catch(() => {});
+    });
   }, []);
 
   const loadData = () => {
@@ -5196,6 +5427,7 @@ function VideoStudio({
         setSelectedCharacter(null);
       }
     }).catch(() => {});
+
     api('GET', '/videos').then((res) => {
       if (res?.ok && Array.isArray(res.videos)) {
         setSavedVideos(res.videos);
@@ -5213,6 +5445,104 @@ function VideoStudio({
       if (match) setSelectedCharacter(match);
     }
   }, [initialCharacterId, characters]);
+
+  // Load project if reopening an existing project
+  useEffect(() => {
+    if (initialProjectId) {
+      api('GET', `/projects/${initialProjectId}`).then((proj) => {
+        if (proj) {
+          setProjectId(proj.id);
+          if (proj.name) setProjectName(proj.name);
+          if (proj.description) setProjectDescription(proj.description);
+          if (proj.characterId && characters.length > 0) {
+            const matched = characters.find((c: any) => c.id === proj.characterId);
+            if (matched) setSelectedCharacter(matched);
+          }
+          if (proj.metadata) {
+            const meta = typeof proj.metadata === 'string' ? JSON.parse(proj.metadata) : proj.metadata;
+            if (meta.templateId) setSelectedTemplateId(meta.templateId);
+            if (Array.isArray(meta.scenes) && meta.scenes.length >= 3) {
+              setKineticScenes(meta.scenes);
+            }
+            if (meta.aspectRatio) setSelectedAspectRatio(meta.aspectRatio);
+            if (meta.canvasStyle) setSelectedCanvasStyle(meta.canvasStyle);
+            if (meta.audioTrack) setKineticBgm(meta.audioTrack);
+            if (meta.audioVolume !== undefined) setKineticBgmVolume(meta.audioVolume);
+          }
+          setStudioMode('kinetic');
+          setStatusAlert({
+            type: 'success',
+            text: `📂 Project #${proj.id} ("${proj.name}") loaded with 3 configured scenes!`,
+          });
+        }
+      }).catch(() => {});
+    }
+  }, [initialProjectId, characters]);
+
+  // Auto-name project and derive dynamic scenes when character is selected
+  useEffect(() => {
+    if (selectedCharacter && (!projectName || projectName.includes('Story Video'))) {
+      const clean = (selectedCharacter.name || '').split('"')[0].trim() || selectedCharacter.name;
+      setProjectName(`${clean} — Brand Story Video`);
+      if (!projectId) {
+        setKineticScenes(generateScenesForCharacter(selectedTemplateId, selectedCharacter));
+      }
+    }
+  }, [selectedCharacter]);
+
+  // Handle template switch
+  const handleSelectTemplate = (tId: string) => {
+    setSelectedTemplateId(tId);
+    if (selectedCharacter) {
+      setKineticScenes(generateScenesForCharacter(tId, selectedCharacter));
+      setStatusAlert({
+        type: 'info',
+        text: `Switched to ${STORY_TEMPLATE_OPTIONS.find((t) => t.id === tId)?.title}. Scenes updated dynamically for ${selectedCharacter.name}.`,
+      });
+    }
+  };
+
+  // Audio preview toggle
+  const toggleAudioPreview = () => {
+    if (audioPreviewing) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      setAudioPreviewing(false);
+    } else {
+      if (kineticBgm === 'none') {
+        setStatusAlert({ type: 'info', text: 'Audio is set to Mute. Choose a background track to preview.' });
+        return;
+      }
+      if (!audioRef.current) {
+        audioRef.current = new Audio(`/api/media/audio/${kineticBgm}.mp3`);
+      } else {
+        audioRef.current.src = `/api/media/audio/${kineticBgm}.mp3`;
+      }
+      audioRef.current.volume = kineticBgmVolume;
+      audioRef.current.play().then(() => {
+        setAudioPreviewing(true);
+      }).catch(() => {
+        // Fallback to /storage/audio/
+        if (audioRef.current) {
+          audioRef.current.src = `/storage/audio/${kineticBgm}.mp3`;
+          audioRef.current.play().then(() => setAudioPreviewing(true)).catch((e) => {
+            setStatusAlert({ type: 'info', text: `Audio preview error: ${e.message}` });
+          });
+        }
+      });
+      if (audioRef.current) {
+        audioRef.current.onended = () => setAudioPreviewing(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = kineticBgmVolume;
+    }
+  }, [kineticBgmVolume]);
 
   useEffect(() => {
     if (selectedCharacter?.id) {
@@ -5248,6 +5578,266 @@ function VideoStudio({
     }
   }, [selectedCharacter, initialAnimationId]);
 
+  useEffect(() => {
+    if (selectedCharacter?.id) {
+      api('GET', `/videos/living/clips/${selectedCharacter.id}`).then((res) => {
+        if (res?.ok && Array.isArray(res.clips)) {
+          setCharacterLivingClips(res.clips);
+        } else {
+          setCharacterLivingClips([]);
+        }
+      }).catch(() => {
+        setCharacterLivingClips([]);
+      });
+    } else {
+      setCharacterLivingClips([]);
+    }
+  }, [selectedCharacter]);
+
+  const updateActiveScene = (field: string, value: any) => {
+    setKineticScenes((prev) => {
+      const updated = [...prev];
+      updated[activeSceneIdx] = { ...updated[activeSceneIdx], [field]: value };
+      return updated;
+    });
+  };
+
+  // Generate living character clip for active scene
+  const handleGenerateLivingClipForScene = async (sceneIdx: number) => {
+    if (!selectedCharacter) {
+      setStatusAlert({ type: 'error', text: 'Please select a character first.' });
+      return;
+    }
+    const sc = kineticScenes[sceneIdx];
+    const behavior = sc.livingBehavior || 'gentle_smile';
+    const intensity = sc.livingIntensity !== undefined ? sc.livingIntensity : 1.0;
+    const durationSec = sc.durationSec || 2.5;
+
+    setGeneratingLivingClip(true);
+    setStatusAlert(null);
+    setProgressMsg(`Synthesizing living character facial articulation (${behavior.replace('_', ' ')}, ${intensity}x)...`);
+    try {
+      const res = await api('POST', '/videos/living/generate-clip', {
+        characterId: selectedCharacter.id,
+        behavior,
+        intensity,
+        durationSec,
+        fps: 30,
+      });
+      if (res?.ok && res.clip?.videoUrl) {
+        setKineticScenes((prev) => {
+          const updated = [...prev];
+          updated[sceneIdx] = {
+            ...updated[sceneIdx],
+            mediaType: 'living_character',
+            livingClipUrl: res.clip.videoUrl,
+            livingBehavior: behavior,
+            livingIntensity: intensity,
+          };
+          return updated;
+        });
+        setCharacterLivingClips((prev) => [res.clip, ...prev.filter((c: any) => c.videoUrl !== res.clip.videoUrl)]);
+        setStatusAlert({
+          type: 'success',
+          text: `✨ Living character articulation generated (${behavior}, ${intensity}x)! Attached to Scene ${sceneIdx + 1}.`,
+        });
+      } else {
+        setStatusAlert({ type: 'error', text: res?.error || 'Living clip generation failed.' });
+      }
+    } catch (err: any) {
+      setStatusAlert({ type: 'error', text: `Living clip generation error: ${err.message}` });
+    } finally {
+      setGeneratingLivingClip(false);
+      setProgressMsg('');
+    }
+  };
+
+  // Preview active scene clip
+  const handlePreviewActiveScene = async () => {
+    if (!selectedCharacter) {
+      setStatusAlert({ type: 'error', text: 'Please select a character first.' });
+      return;
+    }
+    const activeScene = kineticScenes[activeSceneIdx];
+    setPreviewingScene(true);
+    setStatusAlert(null);
+    setProgressMsg(`Rendering cinematic clip for Scene ${activeSceneIdx + 1} (${activeScene.cameraPreset})...`);
+    try {
+      const res = await api('POST', '/videos/kinetic/preview-scene', {
+        characterId: selectedCharacter.id,
+        aspectRatio: selectedAspectRatio,
+        canvasStyle: selectedCanvasStyle,
+        exportPreset: 'standard_preview',
+        scene: {
+          mediaType: activeScene.mediaType || 'image',
+          livingClipUrl: activeScene.livingClipUrl,
+          livingBehavior: activeScene.livingBehavior,
+          livingIntensity: activeScene.livingIntensity,
+          cameraPreset: activeScene.cameraPreset,
+          durationSec: activeScene.durationSec,
+          titleText: activeScene.titleText,
+          subtitleText: activeScene.subtitleText,
+          titlePlacement: activeScene.titlePlacement || 'top',
+          subtitlePlacement: activeScene.subtitlePlacement || 'bottom',
+          showTitle: activeScene.showTitle !== false,
+          showSubtitle: activeScene.showSubtitle !== false,
+          boxStyle: activeScene.boxStyle || 'pill',
+        },
+      });
+      if (res && res.ok && res.clipUrl) {
+        setKineticScenePreview(res);
+        setActivePreviewType('scene');
+        setStatusAlert({
+          type: 'success',
+          text: `✅ Scene ${activeSceneIdx + 1} rendered (${res.durationSec}s, ${res.width}x${res.height}, SHA-256 verified)`,
+        });
+      } else {
+        setStatusAlert({ type: 'error', text: res?.error || 'Scene preview failed.' });
+      }
+    } catch (err: any) {
+      setStatusAlert({ type: 'error', text: `Scene preview error: ${err.message}` });
+    } finally {
+      setPreviewingScene(false);
+      setProgressMsg('');
+    }
+  };
+
+  // Preview full 3-scene timeline
+  const handleComposeKineticTimeline = async () => {
+    if (!selectedCharacter) {
+      setStatusAlert({ type: 'error', text: 'Please select a character first.' });
+      return;
+    }
+    setComposingKinetic(true);
+    setStatusAlert(null);
+    setProgressMsg('🎬 Synthesizing 3-scene timeline with transitions and audio...');
+    try {
+      const res = await api('POST', '/videos/kinetic/compose-timeline', {
+        characterId: selectedCharacter.id,
+        aspectRatio: selectedAspectRatio,
+        canvasStyle: selectedCanvasStyle,
+        exportPreset: 'standard_preview',
+        templateId: selectedTemplateId,
+        scenes: kineticScenes,
+        audioTrack: kineticBgm,
+        audioVolume: kineticBgmVolume,
+      });
+      if (res && res.ok && res.videoUrl) {
+        setKineticTimelinePreview(res);
+        setActivePreviewType('timeline');
+        setStatusAlert({
+          type: 'success',
+          text: `✅ Full 3-scene timeline composed! Duration: ${res.durationSec}s (${res.width}x${res.height} @ ${res.fps}fps). Rendered in ${res.renderDurationMs}ms.`,
+        });
+      } else {
+        setStatusAlert({ type: 'error', text: res?.error || 'Timeline composition failed.' });
+      }
+    } catch (err: any) {
+      setStatusAlert({ type: 'error', text: `Timeline composition error: ${err.message}` });
+    } finally {
+      setComposingKinetic(false);
+      setProgressMsg('');
+    }
+  };
+
+  // Save project record to projects table
+  const handleSaveKineticProject = async () => {
+    if (!selectedCharacter) {
+      setStatusAlert({ type: 'error', text: 'Please select a character first.' });
+      return;
+    }
+    setSavingKinetic(true);
+    try {
+      const pName = projectName.trim() || `${selectedCharacter.name} Story Video`;
+      const metadata = {
+        kineticPortraiture: true,
+        templateId: selectedTemplateId,
+        scenes: kineticScenes,
+        aspectRatio: selectedAspectRatio,
+        canvasStyle: selectedCanvasStyle,
+        exportPreset: 'standard_preview',
+        audioTrack: kineticBgm,
+        audioVolume: kineticBgmVolume,
+        savedAt: new Date().toISOString(),
+      };
+
+      if (projectId) {
+        await api('PATCH', `/projects/${projectId}`, {
+          name: pName,
+          description: projectDescription.trim() || undefined,
+          characterId: selectedCharacter.id,
+          metadata,
+        });
+        setStatusAlert({ type: 'success', text: `💾 Project #${projectId} ("${pName}") updated successfully!` });
+      } else {
+        const created = await api('POST', '/projects', {
+          brandId: Number(selectedBrandId || brands[0]?.id || 1),
+          name: pName,
+          description: projectDescription.trim() || 'Kinetic portraiture video project',
+          characterId: selectedCharacter.id,
+          status: 'ACTIVE',
+          metadata,
+        });
+        if (created && created.id) {
+          setProjectId(created.id);
+          setStatusAlert({ type: 'success', text: `💾 Created new Campaign Project #${created.id} ("${pName}")!` });
+        }
+      }
+    } catch (err: any) {
+      setStatusAlert({ type: 'error', text: `Failed to save project: ${err.message}` });
+    } finally {
+      setSavingKinetic(false);
+    }
+  };
+
+  // Export composed timeline to character_videos & update project
+  const handleExportKineticVideo = async () => {
+    if (!kineticTimelinePreview || !selectedCharacter) {
+      setStatusAlert({ type: 'error', text: 'Please preview the full 3-scene timeline before exporting.' });
+      return;
+    }
+    setExportingKinetic(true);
+    try {
+      const res = await api('POST', '/videos/kinetic/export', {
+        characterId: selectedCharacter.id,
+        projectId: projectId || undefined,
+        title: projectName.trim() || `${selectedCharacter.name} Kinetic Video`,
+        description: projectDescription.trim() || 'Composed kinetic portraiture 3-scene video',
+        aspectRatio: kineticTimelinePreview.aspectRatio,
+        resolution: `${kineticTimelinePreview.width}x${kineticTimelinePreview.height}`,
+        width: kineticTimelinePreview.width,
+        height: kineticTimelinePreview.height,
+        durationSec: kineticTimelinePreview.durationSec,
+        fps: kineticTimelinePreview.fps,
+        videoUrl: kineticTimelinePreview.videoUrl,
+        thumbnailUrl: kineticTimelinePreview.thumbnailUrl,
+        sha256: kineticTimelinePreview.sha256,
+        fileSize: kineticTimelinePreview.fileSizeBytes,
+        scenes: kineticScenes,
+        canvasStyle: selectedCanvasStyle,
+        exportPreset: 'standard_preview',
+        templateId: selectedTemplateId,
+        audioTrack: kineticBgm,
+      });
+
+      if (res && res.ok && res.video) {
+        setSavedVideos((prev) => [res.video, ...prev]);
+        if (res.projectId) setProjectId(res.projectId);
+        setStatusAlert({
+          type: 'success',
+          text: `🚀 Exported video saved to library as ID #${res.video.id}! Campaign Project updated.`,
+        });
+      } else {
+        setStatusAlert({ type: 'error', text: res?.error || 'Export failed.' });
+      }
+    } catch (err: any) {
+      setStatusAlert({ type: 'error', text: `Export error: ${err.message}` });
+    } finally {
+      setExportingKinetic(false);
+    }
+  };
+
+  // Legacy single composer handler
   const handleCompose = async () => {
     if (!selectedCharacter) {
       setStatusAlert({ type: 'error', text: 'Please select a character from your library first.' });
@@ -5366,15 +5956,15 @@ function VideoStudio({
 
   return (
     <div style={{ maxWidth: 1280, margin: '0 auto', paddingBottom: 60 }}>
-      {/* Header Banner */}
+      {/* Studio Header Banner */}
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          marginBottom: 24,
+          marginBottom: 20,
           padding: '24px 28px',
-          background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.7) 0%, rgba(15, 23, 42, 0.9) 100%)',
+          background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.8) 0%, rgba(15, 23, 42, 0.95) 100%)',
           borderRadius: 16,
           border: '1px solid rgba(245, 158, 11, 0.3)',
           boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
@@ -5383,23 +5973,25 @@ function VideoStudio({
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
             <span style={{ fontSize: 28 }}>📹</span>
-            <h2 style={{ margin: 0, fontSize: 24, color: '#f8fafc' }}>Video Studio: End-to-End Character Video Creation</h2>
+            <h2 style={{ margin: 0, fontSize: 24, color: '#f8fafc' }}>
+              Video Studio: Kinetic Portraiture &amp; Visual Storytelling
+            </h2>
             <span
               style={{
-                background: 'rgba(34, 197, 94, 0.2)',
-                color: '#4ade80',
+                background: 'rgba(245, 158, 11, 0.2)',
+                color: '#f59e0b',
                 padding: '2px 10px',
                 borderRadius: 20,
                 fontSize: 12,
-                fontWeight: 600,
-                border: '1px solid rgba(34, 197, 94, 0.4)',
+                fontWeight: 700,
+                border: '1px solid rgba(245, 158, 11, 0.4)',
               }}
             >
-              Sprint 3 Active
+              Sprint 5.8 Active
             </span>
           </div>
-          <p style={{ margin: 0, color: '#94a3b8', fontSize: 14 }}>
-            Compose saved character animations into multi-aspect MP4 videos with canvas styling, typography overlays, subtitles, and synchronized audio.
+          <p style={{ margin: 0, color: '#94a3b8', fontSize: 13 }}>
+            Transform character portraits into cinematic short-form videos with cinematic camera movement, 3-scene storytelling, visual transitions, and synchronized audio.
           </p>
         </div>
         <div style={{ textAlign: 'right' }}>
@@ -5417,11 +6009,59 @@ function VideoStudio({
               fontWeight: 700,
             }}
           >
-            <span>⚡ Local FFmpeg &amp; TTS Engine</span>
+            <span>⚡ Deterministic FFmpeg Filter Engine</span>
             <span>•</span>
-            <span>₹0.00 / $0.00 Cost</span>
+            <span>$0.00 Cost</span>
           </div>
         </div>
+      </div>
+
+      {/* Mode Switcher */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 20 }}>
+        <button
+          type="button"
+          onClick={() => setStudioMode('kinetic')}
+          style={{
+            flex: 1,
+            padding: '12px 18px',
+            borderRadius: 10,
+            background: studioMode === 'kinetic' ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.25) 0%, rgba(217, 119, 6, 0.15) 100%)' : '#0f172a',
+            border: studioMode === 'kinetic' ? '2px solid #f59e0b' : '1px solid #334155',
+            color: studioMode === 'kinetic' ? '#f59e0b' : '#94a3b8',
+            fontWeight: 700,
+            fontSize: 14,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+          }}
+        >
+          <span>✨</span>
+          <span>Kinetic Portraiture (3-Scene Video Workflow)</span>
+          <span style={{ fontSize: 10, background: '#f59e0b', color: '#000', padding: '1px 6px', borderRadius: 4, fontWeight: 800 }}>RECOMMENDED</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioMode('single')}
+          style={{
+            padding: '12px 18px',
+            borderRadius: 10,
+            background: studioMode === 'single' ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.25) 0%, rgba(14, 165, 233, 0.15) 100%)' : '#0f172a',
+            border: studioMode === 'single' ? '2px solid #38bdf8' : '1px solid #334155',
+            color: studioMode === 'single' ? '#38bdf8' : '#94a3b8',
+            fontWeight: 700,
+            fontSize: 14,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+          }}
+        >
+          <span>🎬</span>
+          <span>Single Animation Composer</span>
+        </button>
       </div>
 
       {statusAlert && (
@@ -5465,549 +6105,1503 @@ function VideoStudio({
         </div>
       )}
 
-      {/* Main Studio Workspace: 2-Column Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 32 }}>
-        {/* Left Column: Composition Controls */}
-        <div
-          style={{
-            background: '#1e293b',
-            borderRadius: 16,
-            padding: 24,
-            border: '1px solid #334155',
-            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2)',
-          }}
-        >
-          {/* Brand & Character Selection */}
-          <div style={{ marginBottom: 20 }}>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 6, textTransform: 'uppercase' }}>
-              1. Brand &amp; Character Roster
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
-              <div>
-                <select
-                  value={selectedBrandId}
-                  onChange={(e) => setSelectedBrandId(Number(e.target.value))}
-                  style={{ width: '100%', padding: '10px 12px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8 }}
-                >
-                  {brands.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+      {/* ========================================================================= */}
+      {/* MODE 1: KINETIC PORTRAITURE (3-SCENE VIDEO CREATION WORKFLOW)             */}
+      {/* ========================================================================= */}
+      {studioMode === 'kinetic' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 32 }}>
+          {/* Left Column: 3-Scene Timeline Builder */}
+          <div
+            style={{
+              background: '#1e293b',
+              borderRadius: 16,
+              padding: 24,
+              border: '1px solid #334155',
+              boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2)',
+            }}
+          >
+            {/* Step 1: Character Roster */}
+            <div style={{ marginBottom: 20 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <label style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                  1. Character Roster Selection
+                </label>
+                <span style={{ fontSize: 11, color: '#f59e0b' }}>Select character portrait</span>
               </div>
-              <div>
-                <select
-                  value={selectedCharacter?.id || ''}
-                  onChange={(e) => {
-                    const ch = characters.find((c) => c.id === Number(e.target.value));
-                    setSelectedCharacter(ch || null);
-                  }}
-                  style={{ width: '100%', padding: '10px 12px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8 }}
-                >
-                  {characters.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {selectedCharacter && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 14,
-                  padding: 12,
-                  background: '#0f172a',
-                  borderRadius: 10,
-                  border: '1px solid #334155',
-                }}
-              >
-                {selectedCharacter.referenceImage ? (
-                  <img
-                    src={selectedCharacter.referenceImage}
-                    alt={selectedCharacter.name}
-                    style={{ width: 48, height: 48, borderRadius: '50%', objectFit: 'cover', border: '2px solid #f59e0b' }}
-                  />
-                ) : (
-                  <div style={{ width: 48, height: 48, borderRadius: '50%', background: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
-                    🎭
-                  </div>
-                )}
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: 15 }}>{selectedCharacter.name}</div>
-                  <div style={{ fontSize: 12, color: '#94a3b8' }}>
-                    {selectedCharacter.appearance || selectedCharacter.personality || 'Active Character Roster'}
-                  </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+                <div>
+                  <select
+                    value={selectedBrandId}
+                    onChange={(e) => setSelectedBrandId(Number(e.target.value))}
+                    style={{ width: '100%', padding: '10px 12px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8 }}
+                  >
+                    {brands.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <select
+                    value={selectedCharacter?.id || ''}
+                    onChange={(e) => {
+                      const ch = characters.find((c) => c.id === Number(e.target.value));
+                      setSelectedCharacter(ch || null);
+                    }}
+                    style={{ width: '100%', padding: '10px 12px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8 }}
+                  >
+                    {characters.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* Source Animation Selection */}
-          <div style={{ marginBottom: 20 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <label style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
-                2. Select Motion Studio Animation ({animations.length})
-              </label>
-              <span style={{ fontSize: 11, color: '#f59e0b' }}>Motion Studio ➔ Video Studio Pipeline</span>
+              {selectedCharacter && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 14,
+                    padding: 12,
+                    background: '#0f172a',
+                    borderRadius: 10,
+                    border: '1px solid #334155',
+                  }}
+                >
+                  {selectedCharacter.referenceImage ? (
+                    <img
+                      src={selectedCharacter.referenceImage}
+                      alt={selectedCharacter.name}
+                      style={{ width: 48, height: 48, borderRadius: 8, objectFit: 'cover', border: '2px solid #f59e0b' }}
+                    />
+                  ) : (
+                    <div style={{ width: 48, height: 48, borderRadius: 8, background: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
+                      🎭
+                    </div>
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {selectedCharacter.name}
+                    </div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {selectedCharacter.appearance || selectedCharacter.personality || 'Original Fictional Character'}
+                    </div>
+                  </div>
+                  {projectId && (
+                    <span style={{ fontSize: 11, background: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
+                      Project #{projectId}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
-            {animations.length === 0 ? (
-              <div
-                style={{
-                  padding: 16,
-                  background: 'rgba(239, 68, 68, 0.1)',
-                  borderRadius: 8,
-                  border: '1px solid rgba(239, 68, 68, 0.3)',
-                  color: '#fca5a5',
-                  fontSize: 13,
-                  textAlign: 'center',
-                }}
-              >
-                No saved animations found for {selectedCharacter?.name || 'this character'}.<br />
-                Please open the <b>Motion Studio</b> tab to synthesize and save a kinematic animation first!
+            {/* Step 2: Campaign Video Project Config */}
+            <div style={{ marginBottom: 20 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 8, textTransform: 'uppercase' }}>
+                2. Project Details &amp; Aspect Ratio
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Project Title:</label>
+                  <input
+                    type="text"
+                    value={projectName}
+                    onChange={(e) => setProjectName(e.target.value)}
+                    placeholder="e.g. Aria Dev — Brand Story Video"
+                    style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Canvas Framing Style:</label>
+                  <select
+                    value={selectedCanvasStyle}
+                    onChange={(e) => setSelectedCanvasStyle(e.target.value)}
+                    style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  >
+                    <option value="stage_matte">Stage Matte (Deep Slate #0f172a)</option>
+                    <option value="blurred_backdrop">Blurred Character Backdrop</option>
+                    <option value="full_bleed">Full Bleed (Cropped Fit)</option>
+                  </select>
+                </div>
               </div>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 10 }}>
-                {animations.map((anim) => {
-                  const isSel = selectedAnimation?.id === anim.id;
+
+              {/* Aspect Ratio Buttons */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 12 }}>
+                {[
+                  { id: '9:16', label: '9:16 Vertical', desc: 'Reels / Shorts / TikTok' },
+                  { id: '16:9', label: '16:9 Landscape', desc: 'YouTube / Desktop' },
+                  { id: '1:1', label: '1:1 Square', desc: 'Feed & Carousel' },
+                ].map((ar) => {
+                  const isSel = selectedAspectRatio === ar.id;
                   return (
-                    <div
-                      key={anim.id}
-                      onClick={() => setSelectedAnimation(anim)}
+                    <button
+                      key={ar.id}
+                      type="button"
+                      onClick={() => setSelectedAspectRatio(ar.id)}
                       style={{
-                        padding: 10,
+                        padding: '10px 8px',
                         borderRadius: 8,
-                        background: isSel ? 'rgba(245, 158, 11, 0.2)' : '#0f172a',
-                        border: isSel ? '2px solid #f59e0b' : '1px solid #334155',
+                        background: isSel ? '#f59e0b' : '#0f172a',
+                        color: isSel ? '#000' : '#f8fafc',
+                        border: isSel ? '2px solid #d97706' : '1px solid #334155',
+                        fontWeight: 700,
                         cursor: 'pointer',
-                        transition: 'all 0.15s ease',
+                        fontSize: 12,
+                        textAlign: 'center',
                       }}
                     >
-                      <div style={{ fontSize: 13, fontWeight: 700, color: isSel ? '#f59e0b' : '#f8fafc', marginBottom: 2 }}>
-                        {anim.preset?.toUpperCase() || 'ANIM'}
-                      </div>
-                      <div style={{ fontSize: 11, color: '#94a3b8' }}>
-                        ⏱ {anim.durationSec}s • {anim.width}x{anim.height}
-                      </div>
-                      <div style={{ fontSize: 10, color: '#64748b', marginTop: 4 }}>
-                        ID #{anim.id}
-                      </div>
-                    </div>
+                      <div>{ar.label}</div>
+                      <div style={{ fontSize: 10, fontWeight: 400, opacity: 0.85, marginTop: 2 }}>{ar.desc}</div>
+                    </button>
                   );
                 })}
               </div>
-            )}
-          </div>
 
-          {/* Aspect Ratio & Canvas Framing */}
-          <div style={{ marginBottom: 20 }}>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 8, textTransform: 'uppercase' }}>
-              3. Composition &amp; Aspect Ratio
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 12 }}>
-              {(aspectRatios.length > 0 ? aspectRatios : [
-                { id: '9:16', label: '9:16 Vertical', description: 'Reels / Shorts / TikTok' },
-                { id: '16:9', label: '16:9 Landscape', description: 'YouTube / Desktop' },
-                { id: '1:1', label: '1:1 Square', description: 'Feed & Carousel' },
-              ]).map((ar: any) => {
-                const isSel = selectedAspectRatio === ar.id;
-                return (
-                  <button
-                    key={ar.id}
-                    type="button"
-                    onClick={() => setSelectedAspectRatio(ar.id)}
-                    style={{
-                      padding: '10px 8px',
-                      borderRadius: 8,
-                      background: isSel ? '#f59e0b' : '#0f172a',
-                      color: isSel ? '#000' : '#f8fafc',
-                      border: isSel ? '2px solid #d97706' : '1px solid #334155',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      fontSize: 12,
-                      textAlign: 'center',
-                    }}
+              {/* Audio Track Selector & Live Preview */}
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Background Audio Track:</label>
+                  <select
+                    value={kineticBgm}
+                    onChange={(e) => setKineticBgm(e.target.value)}
+                    style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
                   >
-                    <div>{ar.label}</div>
-                    <div style={{ fontSize: 10, fontWeight: 400, opacity: 0.85, marginTop: 2 }}>{ar.description}</div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Canvas Stage Style:</label>
-                <select
-                  value={selectedCanvasStyle}
-                  onChange={(e) => setSelectedCanvasStyle(e.target.value)}
-                  style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
-                >
-                  <option value="stage_matte">Stage Matte (Deep Slate #0f172a)</option>
-                  <option value="blurred_backdrop">Blurred Character Backdrop</option>
-                  <option value="cinematic_letterbox">Cinematic Letterbox (Black)</option>
-                  <option value="full_bleed">Full Bleed (Cropped Fit)</option>
-                </select>
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Video Project Title:</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Aria Dev Stage Performance"
-                  value={videoTitle}
-                  onChange={(e) => setVideoTitle(e.target.value)}
-                  style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Typography & Overlays */}
-          <div style={{ marginBottom: 20 }}>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 8, textTransform: 'uppercase' }}>
-              4. Typography &amp; Subtitle Overlays
-            </label>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}>
-              <div>
-                <input
-                  type="text"
-                  placeholder="Opening Title Overlay (e.g. Aria Dev: Royal Stage Wave)"
-                  value={titleOverlay}
-                  onChange={(e) => setTitleOverlay(e.target.value)}
-                  style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
-                />
-              </div>
-              <div>
-                <input
-                  type="text"
-                  placeholder="Descriptive Subtitle (e.g. Aria greets the audience with poise and grace.)"
-                  value={subtitleText}
-                  onChange={(e) => setSubtitleText(e.target.value)}
-                  style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
-                />
-              </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#cbd5e1', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={showBadge}
-                  onChange={(e) => setShowBadge(e.target.checked)}
-                />
-                Include Character Branding Watermark Badge
-              </label>
-            </div>
-          </div>
-
-          {/* Audio & Narration */}
-          <div style={{ marginBottom: 24 }}>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 8, textTransform: 'uppercase' }}>
-              5. Audio &amp; Narration (Local TTS)
-            </label>
-            <textarea
-              rows={2}
-              placeholder="Spoken narration text (synthesized via local TTS macOS say / FFmpeg)"
-              value={narrationText}
-              onChange={(e) => setNarrationText(e.target.value)}
-              style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12, resize: 'none', marginBottom: 8 }}
-            />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 8 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>Voice:</label>
-                <select
-                  value={narrationVoice}
-                  onChange={(e) => setNarrationVoice(e.target.value)}
-                  style={{ width: '100%', padding: '6px 8px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
-                >
-                  <option value="Samantha">Samantha (English Female)</option>
-                  <option value="Alex">Alex (English Male)</option>
-                  <option value="Victoria">Victoria (English Warm)</option>
-                  <option value="Lekha">Lekha (Hindi / Bilingual)</option>
-                </select>
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>BGM Music Track:</label>
-                <select
-                  value={bgmTrack}
-                  onChange={(e) => setBgmTrack(e.target.value)}
-                  style={{ width: '100%', padding: '6px 8px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
-                >
-                  <option value="auravo_ambient_lounge">Auravo Ambient Lounge (432Hz Synth)</option>
-                  <option value="none">No Background Music (Narration / Silent)</option>
-                </select>
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 10, color: '#94a3b8' }}>Voice Volume ({voiceVolume}x):</label>
-                <input
-                  type="range"
-                  min="0.1"
-                  max="2.0"
-                  step="0.1"
-                  value={voiceVolume}
-                  onChange={(e) => setVoiceVolume(parseFloat(e.target.value))}
-                  style={{ width: '100%' }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 10, color: '#94a3b8' }}>BGM Volume ({bgmVolume}x):</label>
-                <input
-                  type="range"
-                  min="0.05"
-                  max="1.0"
-                  step="0.05"
-                  value={bgmVolume}
-                  onChange={(e) => setBgmVolume(parseFloat(e.target.value))}
-                  style={{ width: '100%' }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Action Button */}
-          <button
-            type="button"
-            className="btn btn-gold"
-            disabled={composing || !selectedCharacter || !selectedAnimation}
-            onClick={handleCompose}
-            style={{
-              width: '100%',
-              padding: '14px 20px',
-              fontSize: 16,
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              opacity: composing || !selectedCharacter || !selectedAnimation ? 0.6 : 1,
-            }}
-          >
-            {composing ? (
-              <>
-                <span className="spinner" />
-                <span>Composing Video via FFmpeg...</span>
-              </>
-            ) : (
-              <>
-                <span>🎬</span>
-                <span>Compose Video ({selectedAspectRatio})</span>
-              </>
-            )}
-          </button>
-
-          {progressMsg && (
-            <div style={{ marginTop: 12, fontSize: 12, color: '#f59e0b', textAlign: 'center' }}>
-              {progressMsg}
-            </div>
-          )}
-        </div>
-
-        {/* Right Column: Live Preview & Verification */}
-        <div
-          style={{
-            background: '#1e293b',
-            borderRadius: 16,
-            padding: 24,
-            border: '1px solid #334155',
-            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2)',
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <h3 style={{ margin: 0, fontSize: 16, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>👁️</span>
-              <span>Composed Video Preview</span>
-            </h3>
-            {previewResult && (
-              <span style={{ fontSize: 11, background: '#059669', color: '#fff', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
-                {previewResult.resolution} • {previewResult.fps} FPS
-              </span>
-            )}
-          </div>
-
-          <div
-            style={{
-              flex: 1,
-              minHeight: 380,
-              background: '#090d16',
-              borderRadius: 12,
-              border: '1px solid #334155',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              overflow: 'hidden',
-              position: 'relative',
-              marginBottom: 16,
-            }}
-          >
-            {composing ? (
-              <div style={{ padding: 24, width: '100%', maxWidth: 360 }}>
-                <div style={{ textAlign: 'center', marginBottom: 16 }}>
-                  <div style={{ fontSize: 32, marginBottom: 8 }}>🎞️</div>
-                  <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: 15 }}>Composing Broadcast Video</div>
-                  <div style={{ fontSize: 12, color: '#f59e0b', marginTop: 4 }}>FFmpeg Multi-Layer Synthesis Pipeline</div>
+                    <option value="auravo_ambient_lounge">Auravo Ambient Lounge (432Hz Synth)</option>
+                    <option value="none">No Background Music (Mute)</option>
+                  </select>
                 </div>
-                <div style={{ display: 'grid', gap: 8 }}>
-                  {[
-                    { step: 1, label: '1. Resolving animation source & canvas framing' },
-                    { step: 2, label: '2. Synthesizing voice narration & stereo audio mix' },
-                    { step: 3, label: '3. Rendering dynamic badges & subtitle overlays' },
-                    { step: 4, label: '4. Executing FFmpeg broadcast composition pipeline' },
-                    { step: 5, label: '5. Generating contact sheet & preview thumbnail' },
-                  ].map((s) => (
-                    <div
-                      key={s.step}
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Audio Volume ({kineticBgmVolume}x):</label>
+                  <input
+                    type="range"
+                    min="0.05"
+                    max="1.0"
+                    step="0.05"
+                    value={kineticBgmVolume}
+                    onChange={(e) => setKineticBgmVolume(parseFloat(e.target.value))}
+                    style={{ width: '100%', marginTop: 8 }}
+                  />
+                </div>
+              </div>
+
+              {/* Audio Preview & Mute Actions */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+                <button
+                  type="button"
+                  onClick={toggleAudioPreview}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 6,
+                    background: audioPreviewing ? 'rgba(239, 68, 68, 0.25)' : 'rgba(56, 189, 248, 0.15)',
+                    color: audioPreviewing ? '#f87171' : '#38bdf8',
+                    border: audioPreviewing ? '1px solid #ef4444' : '1px solid rgba(56, 189, 248, 0.4)',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <span>{audioPreviewing ? '⏹️' : '🎵'}</span>
+                  <span>{audioPreviewing ? 'Stop Audio Preview' : 'Preview Audio Track'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKineticBgm(kineticBgm === 'none' ? 'auravo_ambient_lounge' : 'none')}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 6,
+                    background: kineticBgm === 'none' ? 'rgba(239, 68, 68, 0.2)' : '#0f172a',
+                    color: kineticBgm === 'none' ? '#f87171' : '#94a3b8',
+                    border: '1px solid #475569',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {kineticBgm === 'none' ? '🔇 Audio Muted' : '🔊 Audio Active'}
+                </button>
+              </div>
+            </div>
+
+            {/* Step 3: Story Structure & Reusable Campaign Templates */}
+            <div style={{ marginBottom: 20 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <label style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                  3. Story Structure &amp; Reusable Templates
+                </label>
+                <span style={{ fontSize: 11, color: '#f59e0b' }}>Dynamic multi-scene flow</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                {STORY_TEMPLATE_OPTIONS.map((tmpl) => {
+                  const isSel = selectedTemplateId === tmpl.id;
+                  return (
+                    <button
+                      key={tmpl.id}
+                      type="button"
+                      onClick={() => handleSelectTemplate(tmpl.id)}
                       style={{
-                        padding: '8px 12px',
-                        borderRadius: 8,
-                        fontSize: 12,
-                        background: composeStage > s.step ? 'rgba(34, 197, 94, 0.15)' : composeStage === s.step ? 'rgba(245, 158, 11, 0.2)' : '#0f172a',
-                        border: composeStage > s.step ? '1px solid rgba(34, 197, 94, 0.4)' : composeStage === s.step ? '1px solid #f59e0b' : '1px solid #334155',
-                        color: composeStage > s.step ? '#4ade80' : composeStage === s.step ? '#f59e0b' : '#64748b',
+                        padding: '10px 10px',
+                        borderRadius: 10,
+                        background: isSel ? 'rgba(245, 158, 11, 0.2)' : '#0f172a',
+                        border: isSel ? '2px solid #f59e0b' : '1px solid #334155',
+                        color: isSel ? '#f59e0b' : '#cbd5e1',
+                        cursor: 'pointer',
+                        textAlign: 'left',
                         display: 'flex',
-                        alignItems: 'center',
+                        flexDirection: 'column',
                         justifyContent: 'space-between',
                       }}
                     >
-                      <span>{s.label}</span>
-                      <span>{composeStage > s.step ? '✓ Done' : composeStage === s.step ? '⏳ Working...' : '○ Pending'}</span>
-                    </div>
-                  ))}
-                </div>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                          <span style={{ fontSize: 14 }}>{tmpl.icon}</span>
+                          <span style={{ fontSize: 11, fontWeight: 700 }}>{tmpl.title}</span>
+                        </div>
+                        <div style={{ fontSize: 10, color: '#94a3b8', lineHeight: 1.3, marginBottom: 6 }}>
+                          {tmpl.desc}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 9,
+                          fontWeight: 700,
+                          padding: '2px 6px',
+                          borderRadius: 4,
+                          background: isSel ? '#f59e0b' : '#1e293b',
+                          color: isSel ? '#000' : '#94a3b8',
+                          alignSelf: 'flex-start',
+                        }}
+                      >
+                        {tmpl.badge}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-            ) : previewResult ? (
-              <video
-                key={previewResult.videoUrl}
-                src={previewResult.videoUrl}
-                controls
-                autoPlay
-                loop
-                playsInline
+            </div>
+
+            {/* Step 4: Three-Scene Cinematic Timeline Assembly */}
+            <div style={{ marginBottom: 20 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <label style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                  4. Scene Sequencing &amp; Cinematic Direction
+                </label>
+                <span style={{ fontSize: 11, color: '#38bdf8' }}>
+                  Total Duration: {kineticScenes.reduce((acc, s) => acc + (s.durationSec || 2.5), 0).toFixed(1)}s
+                </span>
+              </div>
+
+              {/* Scene Tabs */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 14 }}>
+                {kineticScenes.map((sc, idx) => {
+                  const isActive = activeSceneIdx === idx;
+                  return (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => setActiveSceneIdx(idx)}
+                      style={{
+                        padding: '10px 8px',
+                        borderRadius: 8,
+                        background: isActive ? 'rgba(245, 158, 11, 0.2)' : '#0f172a',
+                        border: isActive ? '2px solid #f59e0b' : '1px solid #334155',
+                        color: isActive ? '#f59e0b' : '#cbd5e1',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <div style={{ fontSize: 11, fontWeight: 700 }}>Scene {idx + 1}</div>
+                      <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {sc.cameraPreset.replace('_', ' ')} • {sc.durationSec}s
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Active Scene Editor */}
+              <div
                 style={{
-                  maxWidth: '100%',
-                  maxHeight: 460,
-                  borderRadius: 8,
-                  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.6)',
+                  padding: 16,
+                  background: '#0f172a',
+                  borderRadius: 12,
+                  border: '1px solid #334155',
                 }}
-              />
-            ) : selectedAnimation ? (
-              <div style={{ textAlign: 'center', padding: 24 }}>
-                <div style={{ fontSize: 40, marginBottom: 12 }}>🎞️</div>
-                <div style={{ fontSize: 15, fontWeight: 600, color: '#e2e8f0', marginBottom: 6 }}>
-                  Source Animation Ready: {selectedAnimation.title || selectedAnimation.preset}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>
+                    Editing: {kineticScenes[activeSceneIdx].title}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    disabled={previewingScene || !selectedCharacter}
+                    onClick={handlePreviewActiveScene}
+                    style={{ fontSize: 11, padding: '4px 10px', borderColor: '#f59e0b', color: '#f59e0b' }}
+                  >
+                    {previewingScene ? '⏳ Rendering Clip...' : '👁️ Preview Active Scene Clip'}
+                  </button>
                 </div>
-                <div style={{ fontSize: 12, color: '#94a3b8', maxWidth: 320, margin: '0 auto' }}>
-                  Click &quot;Compose Video&quot; to apply canvas framing, typography badges, and synchronized audio narration.
+
+                {/* Character Articulation & Living Motion Section */}
+                <div style={{ padding: 12, background: '#1e293b', borderRadius: 10, border: '1px solid #334155', marginBottom: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <label style={{ fontSize: 11, fontWeight: 700, color: '#f59e0b', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span>🎭</span>
+                      <span>Character Articulation &amp; Facial Behavior:</span>
+                    </label>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        onClick={() => updateActiveScene('mediaType', 'image')}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: 4,
+                          fontSize: 10,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          background: kineticScenes[activeSceneIdx].mediaType !== 'living_character' ? '#f59e0b' : '#0f172a',
+                          color: kineticScenes[activeSceneIdx].mediaType !== 'living_character' ? '#000' : '#94a3b8',
+                          border: '1px solid #475569',
+                        }}
+                      >
+                        Static Portrait
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateActiveScene('mediaType', 'living_character');
+                          if (!kineticScenes[activeSceneIdx].livingBehavior) {
+                            updateActiveScene('livingBehavior', 'gentle_smile');
+                          }
+                        }}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: 4,
+                          fontSize: 10,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          background: kineticScenes[activeSceneIdx].mediaType === 'living_character' ? '#10b981' : '#0f172a',
+                          color: kineticScenes[activeSceneIdx].mediaType === 'living_character' ? '#fff' : '#94a3b8',
+                          border: '1px solid #475569',
+                        }}
+                      >
+                        Living Character Clip
+                      </button>
+                    </div>
+                  </div>
+
+                  {kineticScenes[activeSceneIdx].mediaType === 'living_character' ? (
+                    <div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 10, color: '#94a3b8', marginBottom: 3 }}>
+                            Facial Expression / Motion Preset:
+                          </label>
+                          <select
+                            value={kineticScenes[activeSceneIdx].livingBehavior || 'gentle_smile'}
+                            onChange={(e) => updateActiveScene('livingBehavior', e.target.value)}
+                            style={{ width: '100%', padding: '6px 8px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 6, fontSize: 11 }}
+                          >
+                            <option value="blink">Natural Blink (Relaxed eyelid closure)</option>
+                            <option value="look_left">Look Left (Subtle eye gaze shift)</option>
+                            <option value="look_right">Look Right (Subtle eye gaze shift)</option>
+                            <option value="look_up">Look Up (Contemplative glance)</option>
+                            <option value="look_down">Look Down (Reflective gaze)</option>
+                            <option value="gentle_smile">Gentle Smile (Natural lip arc &amp; cheek elevation)</option>
+                            <option value="happy">Happy (Radiant upward expression)</option>
+                            <option value="surprised">Surprised (Wide eyes &amp; brow elevation)</option>
+                            <option value="thinking">Thinking (Pensive sideways gaze &amp; brow shift)</option>
+                            <option value="cohesive_sequence">Cohesive Sequence (Blink + Glance + Smile)</option>
+                            <option value="neutral">Neutral / Idle (Natural breathing &amp; stillness)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 10, color: '#94a3b8', marginBottom: 3 }}>
+                            Articulation Intensity ({kineticScenes[activeSceneIdx].livingIntensity !== undefined ? kineticScenes[activeSceneIdx].livingIntensity : 1.0}x):
+                          </label>
+                          <input
+                            type="range"
+                            min="0.5"
+                            max="1.5"
+                            step="0.1"
+                            value={kineticScenes[activeSceneIdx].livingIntensity !== undefined ? kineticScenes[activeSceneIdx].livingIntensity : 1.0}
+                            onChange={(e) => updateActiveScene('livingIntensity', parseFloat(e.target.value))}
+                            style={{ width: '100%', marginTop: 6 }}
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 4 }}>
+                        <button
+                          type="button"
+                          disabled={generatingLivingClip || !selectedCharacter}
+                          onClick={() => handleGenerateLivingClipForScene(activeSceneIdx)}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: 6,
+                            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                            color: '#fff',
+                            border: 'none',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                          }}
+                        >
+                          {generatingLivingClip ? '⏳ Synthesizing Articulation...' : '⚡ Generate Living Clip'}
+                        </button>
+
+                        {kineticScenes[activeSceneIdx].livingClipUrl ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#10b981' }}>
+                            <span>✅ Clip Attached: {kineticScenes[activeSceneIdx].livingBehavior || 'gentle_smile'}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateActiveScene('livingClipUrl', null);
+                              }}
+                              style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 10, textDecoration: 'underline' }}
+                            >
+                              Detach
+                            </button>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: 10, color: '#94a3b8', fontStyle: 'italic' }}>
+                            Click Generate to articulate face, or attach an existing clip.
+                          </span>
+                        )}
+                      </div>
+
+                      {characterLivingClips.length > 0 && !kineticScenes[activeSceneIdx].livingClipUrl && (
+                        <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontSize: 10, color: '#94a3b8' }}>Or attach saved clip:</span>
+                          <select
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                const found = characterLivingClips.find((c: any) => c.videoUrl === e.target.value);
+                                if (found) {
+                                  updateActiveScene('livingClipUrl', found.videoUrl);
+                                  if (found.behavior) updateActiveScene('livingBehavior', found.behavior);
+                                  if (found.intensity) updateActiveScene('livingIntensity', found.intensity);
+                                }
+                              }
+                            }}
+                            style={{ flex: 1, padding: '4px 6px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 4, fontSize: 10 }}
+                            defaultValue=""
+                          >
+                            <option value="" disabled>Select saved clip from character library...</option>
+                            {characterLivingClips.map((c: any, i: number) => (
+                              <option key={c.videoUrl || i} value={c.videoUrl}>
+                                {c.behavior || 'Clip'} ({c.intensity || 1.0}x, {c.durationSec || 2.5}s)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 11, color: '#94a3b8', fontStyle: 'italic' }}>
+                      Scene uses static character portrait. Switch to <b>Living Character Clip</b> for natural facial articulation (blinks, glances, smiles).
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <label style={{ fontSize: 11, color: '#94a3b8' }}>
+                        Cinematic Camera Movement:
+                      </label>
+                      <span style={{ fontSize: 9, color: '#38bdf8' }}>Framing &amp; Transform Layer</span>
+                    </div>
+                    <select
+                      value={kineticScenes[activeSceneIdx].cameraPreset}
+                      onChange={(e) => updateActiveScene('cameraPreset', e.target.value)}
+                      style={{ width: '100%', padding: '8px 10px', background: '#1e293b', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                    >
+                      {CAMERA_PRESET_OPTIONS.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
+                      Duration ({kineticScenes[activeSceneIdx].durationSec}s):
+                    </label>
+                    <input
+                      type="range"
+                      min="1.5"
+                      max="6.0"
+                      step="0.5"
+                      value={kineticScenes[activeSceneIdx].durationSec}
+                      onChange={(e) => updateActiveScene('durationSec', parseFloat(e.target.value))}
+                      style={{ width: '100%', marginTop: 8 }}
+                    />
+                  </div>
+                </div>
+
+                {/* Title Overlay + Placement & Visibility */}
+                <div style={{ marginBottom: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label style={{ fontSize: 11, color: '#94a3b8' }}>Title Typography Overlay:</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <label style={{ fontSize: 11, color: '#cbd5e1', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <input
+                          type="checkbox"
+                          checked={kineticScenes[activeSceneIdx].showTitle !== false}
+                          onChange={(e) => updateActiveScene('showTitle', e.target.checked)}
+                        />
+                        <span>Visible</span>
+                      </label>
+                      <select
+                        value={kineticScenes[activeSceneIdx].titlePlacement || 'top'}
+                        onChange={(e) => updateActiveScene('titlePlacement', e.target.value)}
+                        style={{ padding: '2px 6px', background: '#1e293b', color: '#f8fafc', border: '1px solid #475569', borderRadius: 4, fontSize: 10 }}
+                      >
+                        <option value="top">Top</option>
+                        <option value="center">Center</option>
+                        <option value="bottom">Bottom</option>
+                      </select>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="e.g. Meet Character"
+                    value={kineticScenes[activeSceneIdx].titleText || ''}
+                    onChange={(e) => updateActiveScene('titleText', e.target.value)}
+                    style={{ width: '100%', padding: '8px 10px', background: '#1e293b', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  />
+                </div>
+
+                {/* Subtitle Overlay + Placement & Visibility */}
+                <div style={{ marginBottom: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label style={{ fontSize: 11, color: '#94a3b8' }}>Subtitle Typography Overlay:</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <label style={{ fontSize: 11, color: '#cbd5e1', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <input
+                          type="checkbox"
+                          checked={kineticScenes[activeSceneIdx].showSubtitle !== false}
+                          onChange={(e) => updateActiveScene('showSubtitle', e.target.checked)}
+                        />
+                        <span>Visible</span>
+                      </label>
+                      <select
+                        value={kineticScenes[activeSceneIdx].subtitlePlacement || 'bottom'}
+                        onChange={(e) => updateActiveScene('subtitlePlacement', e.target.value)}
+                        style={{ padding: '2px 6px', background: '#1e293b', color: '#f8fafc', border: '1px solid #475569', borderRadius: 4, fontSize: 10 }}
+                      >
+                        <option value="top">Top</option>
+                        <option value="center">Center</option>
+                        <option value="bottom">Bottom</option>
+                      </select>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="e.g. Autonomous Digital Persona & Creator"
+                    value={kineticScenes[activeSceneIdx].subtitleText || ''}
+                    onChange={(e) => updateActiveScene('subtitleText', e.target.value)}
+                    style={{ width: '100%', padding: '8px 10px', background: '#1e293b', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  />
+                </div>
+
+                {/* Container Box Style & Transition */}
+                <div style={{ display: 'grid', gridTemplateColumns: activeSceneIdx < 2 ? '1fr 1fr' : '1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
+                      Typography Box Styling:
+                    </label>
+                    <select
+                      value={kineticScenes[activeSceneIdx].boxStyle || 'pill'}
+                      onChange={(e) => updateActiveScene('boxStyle', e.target.value)}
+                      style={{ width: '100%', padding: '8px 10px', background: '#1e293b', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                    >
+                      <option value="pill">Pill Card (Translucent Gold/Indigo Outline)</option>
+                      <option value="box">Solid Banner (Deep Slate Box)</option>
+                      <option value="clean">Clean Minimalist (Soft Shadow Drop)</option>
+                    </select>
+                  </div>
+
+                  {activeSceneIdx < 2 && (
+                    <div>
+                      <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
+                        Visual Transition to Scene {activeSceneIdx + 2}:
+                      </label>
+                      <select
+                        value={kineticScenes[activeSceneIdx].transitionToNext || 'crossfade'}
+                        onChange={(e) => updateActiveScene('transitionToNext', e.target.value)}
+                        style={{ width: '100%', padding: '8px 10px', background: '#1e293b', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                      >
+                        {TRANSITION_OPTIONS.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               </div>
-            ) : (
-              <div style={{ textAlign: 'center', color: '#64748b', fontSize: 14 }}>
-                Select a character and animation to preview composition
+            </div>
+
+            {/* Studio Actions */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-gold"
+                disabled={composingKinetic || !selectedCharacter}
+                onClick={handleComposeKineticTimeline}
+                style={{
+                  width: '100%',
+                  padding: '14px 20px',
+                  fontSize: 15,
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  opacity: composingKinetic || !selectedCharacter ? 0.6 : 1,
+                }}
+              >
+                {composingKinetic ? (
+                  <>
+                    <span className="spinner" />
+                    <span>Synthesizing Full 3-Scene Timeline...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>🎬</span>
+                    <span>Preview Full Timeline (3 Scenes • {selectedAspectRatio})</span>
+                  </>
+                )}
+              </button>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={savingKinetic || !selectedCharacter}
+                  onClick={handleSaveKineticProject}
+                  style={{
+                    padding: '11px 16px',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    borderColor: '#38bdf8',
+                    color: '#38bdf8',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <span>💾</span>
+                  <span>{savingKinetic ? 'Saving...' : projectId ? 'Update Campaign Project' : 'Save Campaign Project'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-gold"
+                  disabled={exportingKinetic || !kineticTimelinePreview}
+                  onClick={handleExportKineticVideo}
+                  style={{
+                    padding: '11px 16px',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    opacity: exportingKinetic || !kineticTimelinePreview ? 0.6 : 1,
+                  }}
+                >
+                  <span>🚀</span>
+                  <span>{exportingKinetic ? 'Exporting...' : 'Export & Add to Library'}</span>
+                </button>
+              </div>
+            </div>
+
+            {progressMsg && (
+              <div style={{ marginTop: 12, fontSize: 12, color: '#f59e0b', textAlign: 'center' }}>
+                {progressMsg}
               </div>
             )}
           </div>
 
-          {previewResult && (
-            <div>
-              {/* Technical Badges */}
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(4, 1fr)',
-                  gap: 8,
-                  marginBottom: 16,
-                  padding: 12,
-                  background: '#0f172a',
-                  borderRadius: 10,
-                  border: '1px solid #334155',
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: 10, color: '#94a3b8' }}>DURATION</div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>{previewResult.durationSec}s</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 10, color: '#94a3b8' }}>FILE SIZE</div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>{Math.round(previewResult.fileSize / 1024)} KB</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 10, color: '#94a3b8' }}>AUDIO</div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: previewResult.audioConfig?.hasAudio ? '#4ade80' : '#94a3b8' }}>
-                    {previewResult.audioConfig?.hasAudio ? 'AAC Stereo' : 'Silent'}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 10, color: '#94a3b8' }}>RENDER TIME</div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>{previewResult.renderStats?.renderTimeMs || 0}ms</div>
-                </div>
-              </div>
-
-              <div style={{ fontSize: 10, color: '#64748b', fontFamily: 'monospace', marginBottom: 14, wordBreak: 'break-all' }}>
-                SHA-256: {previewResult.sha256}
-              </div>
-
-              {/* Action Buttons */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          {/* Right Column: Live Player & Quality Verification */}
+          <div
+            style={{
+              background: '#1e293b',
+              borderRadius: 16,
+              padding: 24,
+              border: '1px solid #334155',
+              boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2)',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            {/* Player Subtabs */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
                 <button
                   type="button"
-                  className="btn btn-gold"
-                  disabled={saving}
-                  onClick={handleSaveVideo}
-                  style={{ padding: '10px 14px', fontSize: 13, fontWeight: 700 }}
-                >
-                  {saving ? 'Saving...' : '💾 Save to Video Library'}
-                </button>
-                <a
-                  href={previewResult.videoUrl}
-                  download={`auravo_${previewResult.aspectRatio.replace(':', '_')}_video.mp4`}
-                  className="btn"
+                  onClick={() => setActivePreviewType('timeline')}
                   style={{
-                    padding: '10px 14px',
-                    fontSize: 13,
+                    padding: '6px 12px',
+                    borderRadius: 6,
+                    background: activePreviewType === 'timeline' ? '#f59e0b' : '#0f172a',
+                    color: activePreviewType === 'timeline' ? '#000' : '#94a3b8',
+                    border: '1px solid #334155',
+                    fontSize: 12,
                     fontWeight: 700,
-                    textAlign: 'center',
-                    background: '#334155',
-                    color: '#f8fafc',
-                    textDecoration: 'none',
-                    borderRadius: 8,
+                    cursor: 'pointer',
                   }}
                 >
-                  ⬇️ Download MP4
-                </a>
+                  Full 3-Scene Timeline
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePreviewType('scene')}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 6,
+                    background: activePreviewType === 'scene' ? '#f59e0b' : '#0f172a',
+                    color: activePreviewType === 'scene' ? '#000' : '#94a3b8',
+                    border: '1px solid #334155',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Active Scene Clip
+                </button>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
-                {onGoToAssetLibrary && (
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={onGoToAssetLibrary}
-                    style={{ padding: '10px 14px', fontSize: 12, borderColor: '#38bdf8', color: '#38bdf8', fontWeight: 700 }}
+              {(activePreviewType === 'timeline' ? kineticTimelinePreview : kineticScenePreview) && (
+                <span style={{ fontSize: 11, background: '#059669', color: '#fff', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
+                  {(activePreviewType === 'timeline' ? kineticTimelinePreview : kineticScenePreview).width}x
+                  {(activePreviewType === 'timeline' ? kineticTimelinePreview : kineticScenePreview).height} • 30 FPS
+                </span>
+              )}
+            </div>
+
+            {/* Video Canvas Container */}
+            <div
+              style={{
+                flex: 1,
+                minHeight: 380,
+                background: '#090d16',
+                borderRadius: 12,
+                border: '1px solid #334155',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                overflow: 'hidden',
+                position: 'relative',
+                marginBottom: 16,
+              }}
+            >
+              {composingKinetic ? (
+                <div style={{ textAlign: 'center', padding: 24 }}>
+                  <div style={{ fontSize: 36, marginBottom: 12 }}>🎞️</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>
+                    Synthesizing 3-Scene Timeline
+                  </div>
+                  <div style={{ fontSize: 12, color: '#f59e0b' }}>
+                    Applying zoompan cameras, crossfade transitions, typography, and audio mix...
+                  </div>
+                </div>
+              ) : previewingScene ? (
+                <div style={{ textAlign: 'center', padding: 24 }}>
+                  <div style={{ fontSize: 36, marginBottom: 12 }}>📷</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>
+                    Rendering Scene {activeSceneIdx + 1} Clip
+                  </div>
+                  <div style={{ fontSize: 12, color: '#f59e0b' }}>
+                    Applying {kineticScenes[activeSceneIdx].cameraPreset} motion filter...
+                  </div>
+                </div>
+              ) : activePreviewType === 'timeline' && kineticTimelinePreview ? (
+                <video
+                  key={kineticTimelinePreview.videoUrl}
+                  src={kineticTimelinePreview.videoUrl}
+                  controls
+                  autoPlay
+                  loop
+                  playsInline
+                  style={{
+                    maxWidth: '100%',
+                    maxHeight: 460,
+                    borderRadius: 8,
+                    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.6)',
+                  }}
+                />
+              ) : activePreviewType === 'scene' && kineticScenePreview ? (
+                <video
+                  key={kineticScenePreview.clipUrl}
+                  src={kineticScenePreview.clipUrl}
+                  controls
+                  autoPlay
+                  loop
+                  playsInline
+                  style={{
+                    maxWidth: '100%',
+                    maxHeight: 460,
+                    borderRadius: 8,
+                    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.6)',
+                  }}
+                />
+              ) : (
+                <div style={{ textAlign: 'center', padding: 32, maxWidth: 360 }}>
+                  <div style={{ fontSize: 44, marginBottom: 12 }}>🎬</div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: '#e2e8f0', marginBottom: 6 }}>
+                    Kinetic Timeline Ready to Compose
+                  </div>
+                  <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>
+                    Click <b>&quot;Preview Full Timeline&quot;</b> to generate a seamless 3-scene video with cinematic camera movement, typography, and transitions.
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Technical Verification Panel */}
+            {(activePreviewType === 'timeline' ? kineticTimelinePreview : kineticScenePreview) && (
+              <div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, 1fr)',
+                    gap: 8,
+                    marginBottom: 14,
+                    padding: 12,
+                    background: '#0f172a',
+                    borderRadius: 10,
+                    border: '1px solid #334155',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>DURATION</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>
+                      {(activePreviewType === 'timeline' ? kineticTimelinePreview : kineticScenePreview).durationSec}s
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>DIMENSIONS</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>
+                      {(activePreviewType === 'timeline' ? kineticTimelinePreview : kineticScenePreview).width}x
+                      {(activePreviewType === 'timeline' ? kineticTimelinePreview : kineticScenePreview).height}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>FRAME RATE</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#4ade80' }}>30 FPS</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>AUDIO MIX</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: kineticBgm !== 'none' ? '#4ade80' : '#94a3b8' }}>
+                      {kineticBgm !== 'none' ? 'AAC Stereo' : 'Silent'}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ fontSize: 10, color: '#64748b', fontFamily: 'monospace', marginBottom: 14, wordBreak: 'break-all' }}>
+                  SHA-256: {(activePreviewType === 'timeline' ? kineticTimelinePreview : kineticScenePreview).sha256}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <a
+                    href={(activePreviewType === 'timeline' ? kineticTimelinePreview?.videoUrl : kineticScenePreview?.clipUrl)}
+                    download={`auravo_${selectedAspectRatio.replace(':', '_')}_kinetic_video.mp4`}
+                    className="btn"
+                    style={{
+                      padding: '10px 14px',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      textAlign: 'center',
+                      background: '#334155',
+                      color: '#f8fafc',
+                      textDecoration: 'none',
+                      borderRadius: 8,
+                    }}
                   >
-                    🗄️ View in Asset Library
-                  </button>
-                )}
-                {onAnimateMore && selectedCharacter && (
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={() => onAnimateMore(selectedCharacter.id)}
-                    style={{ padding: '10px 14px', fontSize: 12, borderColor: '#f59e0b', color: '#f59e0b', fontWeight: 700 }}
+                    ⬇️ Download MP4
+                  </a>
+
+                  {onGoToAssetLibrary && (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={onGoToAssetLibrary}
+                      style={{ padding: '10px 14px', fontSize: 12, borderColor: '#38bdf8', color: '#38bdf8', fontWeight: 700 }}
+                    >
+                      🗄️ View in Asset Library
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODE 2: SINGLE ANIMATION COMPOSER (LEGACY COMPOSER)                       */}
+      {/* ========================================================================= */}
+      {studioMode === 'single' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 32 }}>
+          {/* Left Column: Composition Controls */}
+          <div
+            style={{
+              background: '#1e293b',
+              borderRadius: 16,
+              padding: 24,
+              border: '1px solid #334155',
+              boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2)',
+            }}
+          >
+            {/* Brand & Character Selection */}
+            <div style={{ marginBottom: 20 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 6, textTransform: 'uppercase' }}>
+                1. Brand &amp; Character Roster
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+                <div>
+                  <select
+                    value={selectedBrandId}
+                    onChange={(e) => setSelectedBrandId(Number(e.target.value))}
+                    style={{ width: '100%', padding: '10px 12px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8 }}
                   >
-                    🎬 Animate Another Motion
-                  </button>
-                )}
+                    {brands.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <select
+                    value={selectedCharacter?.id || ''}
+                    onChange={(e) => {
+                      const ch = characters.find((c) => c.id === Number(e.target.value));
+                      setSelectedCharacter(ch || null);
+                    }}
+                    style={{ width: '100%', padding: '10px 12px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8 }}
+                  >
+                    {characters.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {selectedCharacter && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 14,
+                    padding: 12,
+                    background: '#0f172a',
+                    borderRadius: 10,
+                    border: '1px solid #334155',
+                  }}
+                >
+                  {selectedCharacter.referenceImage ? (
+                    <img
+                      src={selectedCharacter.referenceImage}
+                      alt={selectedCharacter.name}
+                      style={{ width: 48, height: 48, borderRadius: '50%', objectFit: 'cover', border: '2px solid #f59e0b' }}
+                    />
+                  ) : (
+                    <div style={{ width: 48, height: 48, borderRadius: '50%', background: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
+                      🎭
+                    </div>
+                  )}
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: 15 }}>{selectedCharacter.name}</div>
+                    <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                      {selectedCharacter.appearance || selectedCharacter.personality || 'Active Character Roster'}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Source Animation Selection */}
+            <div style={{ marginBottom: 20 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <label style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                  2. Select Motion Studio Animation ({animations.length})
+                </label>
+                <span style={{ fontSize: 11, color: '#f59e0b' }}>Motion Studio ➔ Video Studio Pipeline</span>
+              </div>
+
+              {animations.length === 0 ? (
+                <div
+                  style={{
+                    padding: 16,
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    borderRadius: 8,
+                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                    color: '#fca5a5',
+                    fontSize: 13,
+                    textAlign: 'center',
+                  }}
+                >
+                  No saved animations found for {selectedCharacter?.name || 'this character'}.<br />
+                  Please open the <b>Motion Studio</b> tab to synthesize and save a kinematic animation first!
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 10 }}>
+                  {animations.map((anim) => {
+                    const isSel = selectedAnimation?.id === anim.id;
+                    return (
+                      <div
+                        key={anim.id}
+                        onClick={() => setSelectedAnimation(anim)}
+                        style={{
+                          padding: 10,
+                          borderRadius: 8,
+                          background: isSel ? 'rgba(245, 158, 11, 0.2)' : '#0f172a',
+                          border: isSel ? '2px solid #f59e0b' : '1px solid #334155',
+                          cursor: 'pointer',
+                          transition: 'all 0.15s ease',
+                        }}
+                      >
+                        <div style={{ fontSize: 13, fontWeight: 700, color: isSel ? '#f59e0b' : '#f8fafc', marginBottom: 2 }}>
+                          {anim.preset?.toUpperCase() || 'ANIM'}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                          ⏱ {anim.durationSec}s • {anim.width}x{anim.height}
+                        </div>
+                        <div style={{ fontSize: 10, color: '#64748b', marginTop: 4 }}>
+                          ID #{anim.id}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Aspect Ratio & Canvas Framing */}
+            <div style={{ marginBottom: 20 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 8, textTransform: 'uppercase' }}>
+                3. Composition &amp; Aspect Ratio
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 12 }}>
+                {(aspectRatios.length > 0 ? aspectRatios : [
+                  { id: '9:16', label: '9:16 Vertical', description: 'Reels / Shorts / TikTok' },
+                  { id: '16:9', label: '16:9 Landscape', description: 'YouTube / Desktop' },
+                  { id: '1:1', label: '1:1 Square', description: 'Feed & Carousel' },
+                ]).map((ar: any) => {
+                  const isSel = selectedAspectRatio === ar.id;
+                  return (
+                    <button
+                      key={ar.id}
+                      type="button"
+                      onClick={() => setSelectedAspectRatio(ar.id)}
+                      style={{
+                        padding: '10px 8px',
+                        borderRadius: 8,
+                        background: isSel ? '#f59e0b' : '#0f172a',
+                        color: isSel ? '#000' : '#f8fafc',
+                        border: isSel ? '2px solid #d97706' : '1px solid #334155',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        fontSize: 12,
+                        textAlign: 'center',
+                      }}
+                    >
+                      <div>{ar.label}</div>
+                      <div style={{ fontSize: 10, fontWeight: 400, opacity: 0.85, marginTop: 2 }}>{ar.description}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Canvas Stage Style:</label>
+                  <select
+                    value={selectedCanvasStyle}
+                    onChange={(e) => setSelectedCanvasStyle(e.target.value)}
+                    style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  >
+                    <option value="stage_matte">Stage Matte (Deep Slate #0f172a)</option>
+                    <option value="blurred_backdrop">Blurred Character Backdrop</option>
+                    <option value="cinematic_letterbox">Cinematic Letterbox (Black)</option>
+                    <option value="full_bleed">Full Bleed (Cropped Fit)</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Video Project Title:</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Aria Dev Stage Performance"
+                    value={videoTitle}
+                    onChange={(e) => setVideoTitle(e.target.value)}
+                    style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  />
+                </div>
               </div>
             </div>
-          )}
+
+            {/* Typography & Overlays */}
+            <div style={{ marginBottom: 20 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 8, textTransform: 'uppercase' }}>
+                4. Typography &amp; Subtitle Overlays
+              </label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}>
+                <div>
+                  <input
+                    type="text"
+                    placeholder="Opening Title Overlay (e.g. Aria Dev: Royal Stage Wave)"
+                    value={titleOverlay}
+                    onChange={(e) => setTitleOverlay(e.target.value)}
+                    style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  />
+                </div>
+                <div>
+                  <input
+                    type="text"
+                    placeholder="Descriptive Subtitle (e.g. Aria greets the audience with poise and grace.)"
+                    value={subtitleText}
+                    onChange={(e) => setSubtitleText(e.target.value)}
+                    style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  />
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#cbd5e1', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={showBadge}
+                    onChange={(e) => setShowBadge(e.target.checked)}
+                  />
+                  Include Character Branding Watermark Badge
+                </label>
+              </div>
+            </div>
+
+            {/* Audio & Narration */}
+            <div style={{ marginBottom: 24 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#94a3b8', marginBottom: 8, textTransform: 'uppercase' }}>
+                5. Audio &amp; Narration (Local TTS)
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Spoken narration text (synthesized via local TTS macOS say / FFmpeg)"
+                value={narrationText}
+                onChange={(e) => setNarrationText(e.target.value)}
+                style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12, resize: 'none', marginBottom: 8 }}
+              />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 8 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>Voice:</label>
+                  <select
+                    value={narrationVoice}
+                    onChange={(e) => setNarrationVoice(e.target.value)}
+                    style={{ width: '100%', padding: '6px 8px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  >
+                    <option value="Samantha">Samantha (English Female)</option>
+                    <option value="Alex">Alex (English Male)</option>
+                    <option value="Victoria">Victoria (English Warm)</option>
+                    <option value="Lekha">Lekha (Hindi / Bilingual)</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>BGM Music Track:</label>
+                  <select
+                    value={bgmTrack}
+                    onChange={(e) => setBgmTrack(e.target.value)}
+                    style={{ width: '100%', padding: '6px 8px', background: '#0f172a', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, fontSize: 12 }}
+                  >
+                    <option value="auravo_ambient_lounge">Auravo Ambient Lounge (432Hz Synth)</option>
+                    <option value="none">No Background Music (Narration / Silent)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 10, color: '#94a3b8' }}>Voice Volume ({voiceVolume}x):</label>
+                  <input
+                    type="range"
+                    min="0.1"
+                    max="2.0"
+                    step="0.1"
+                    value={voiceVolume}
+                    onChange={(e) => setVoiceVolume(parseFloat(e.target.value))}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 10, color: '#94a3b8' }}>BGM Volume ({bgmVolume}x):</label>
+                  <input
+                    type="range"
+                    min="0.05"
+                    max="1.0"
+                    step="0.05"
+                    value={bgmVolume}
+                    onChange={(e) => setBgmVolume(parseFloat(e.target.value))}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Action Button */}
+            <button
+              type="button"
+              className="btn btn-gold"
+              disabled={composing || !selectedCharacter || !selectedAnimation}
+              onClick={handleCompose}
+              style={{
+                width: '100%',
+                padding: '14px 20px',
+                fontSize: 16,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                opacity: composing || !selectedCharacter || !selectedAnimation ? 0.6 : 1,
+              }}
+            >
+              {composing ? (
+                <>
+                  <span className="spinner" />
+                  <span>Composing Video via FFmpeg...</span>
+                </>
+              ) : (
+                <>
+                  <span>🎬</span>
+                  <span>Compose Video ({selectedAspectRatio})</span>
+                </>
+              )}
+            </button>
+
+            {progressMsg && (
+              <div style={{ marginTop: 12, fontSize: 12, color: '#f59e0b', textAlign: 'center' }}>
+                {progressMsg}
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Live Preview & Verification */}
+          <div
+            style={{
+              background: '#1e293b',
+              borderRadius: 16,
+              padding: 24,
+              border: '1px solid #334155',
+              boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2)',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h3 style={{ margin: 0, fontSize: 16, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span>👁️</span>
+                <span>Composed Video Preview</span>
+              </h3>
+              {previewResult && (
+                <span style={{ fontSize: 11, background: '#059669', color: '#fff', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
+                  {previewResult.resolution} • {previewResult.fps} FPS
+                </span>
+              )}
+            </div>
+
+            <div
+              style={{
+                flex: 1,
+                minHeight: 380,
+                background: '#090d16',
+                borderRadius: 12,
+                border: '1px solid #334155',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                overflow: 'hidden',
+                position: 'relative',
+                marginBottom: 16,
+              }}
+            >
+              {composing ? (
+                <div style={{ padding: 24, width: '100%', maxWidth: 360 }}>
+                  <div style={{ textAlign: 'center', marginBottom: 16 }}>
+                    <div style={{ fontSize: 32, marginBottom: 8 }}>🎞️</div>
+                    <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: 15 }}>Composing Broadcast Video</div>
+                    <div style={{ fontSize: 12, color: '#f59e0b', marginTop: 4 }}>FFmpeg Multi-Layer Synthesis Pipeline</div>
+                  </div>
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {[
+                      { step: 1, label: '1. Resolving animation source & canvas framing' },
+                      { step: 2, label: '2. Synthesizing voice narration & stereo audio mix' },
+                      { step: 3, label: '3. Rendering dynamic badges & subtitle overlays' },
+                      { step: 4, label: '4. Executing FFmpeg broadcast composition pipeline' },
+                      { step: 5, label: '5. Generating contact sheet & preview thumbnail' },
+                    ].map((s) => (
+                      <div
+                        key={s.step}
+                        style={{
+                          padding: '8px 12px',
+                          borderRadius: 8,
+                          fontSize: 12,
+                          background: composeStage > s.step ? 'rgba(34, 197, 94, 0.15)' : composeStage === s.step ? 'rgba(245, 158, 11, 0.2)' : '#0f172a',
+                          border: composeStage > s.step ? '1px solid rgba(34, 197, 94, 0.4)' : composeStage === s.step ? '1px solid #f59e0b' : '1px solid #334155',
+                          color: composeStage > s.step ? '#4ade80' : composeStage === s.step ? '#f59e0b' : '#64748b',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <span>{s.label}</span>
+                        <span>{composeStage > s.step ? '✓ Done' : composeStage === s.step ? '⏳ Working...' : '○ Pending'}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : previewResult ? (
+                <video
+                  key={previewResult.videoUrl}
+                  src={previewResult.videoUrl}
+                  controls
+                  autoPlay
+                  loop
+                  playsInline
+                  style={{
+                    maxWidth: '100%',
+                    maxHeight: 460,
+                    borderRadius: 8,
+                    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.6)',
+                  }}
+                />
+              ) : selectedAnimation ? (
+                <div style={{ textAlign: 'center', padding: 24 }}>
+                  <div style={{ fontSize: 40, marginBottom: 12 }}>🎞️</div>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#e2e8f0', marginBottom: 6 }}>
+                    Source Animation Ready: {selectedAnimation.title || selectedAnimation.preset}
+                  </div>
+                  <div style={{ fontSize: 12, color: '#94a3b8', maxWidth: 320, margin: '0 auto' }}>
+                    Click &quot;Compose Video&quot; to apply canvas framing, typography badges, and synchronized audio narration.
+                  </div>
+                </div>
+              ) : (
+                <div style={{ textAlign: 'center', color: '#64748b', fontSize: 14 }}>
+                  Select a character and animation to preview composition
+                </div>
+              )}
+            </div>
+
+            {previewResult && (
+              <div>
+                {/* Technical Badges */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, 1fr)',
+                    gap: 8,
+                    marginBottom: 16,
+                    padding: 12,
+                    background: '#0f172a',
+                    borderRadius: 10,
+                    border: '1px solid #334155',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>DURATION</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>{previewResult.durationSec}s</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>FILE SIZE</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>{Math.round(previewResult.fileSize / 1024)} KB</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>AUDIO</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: previewResult.audioConfig?.hasAudio ? '#4ade80' : '#94a3b8' }}>
+                      {previewResult.audioConfig?.hasAudio ? 'AAC Stereo' : 'Silent'}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>RENDER TIME</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>{previewResult.renderStats?.renderTimeMs || 0}ms</div>
+                  </div>
+                </div>
+
+                <div style={{ fontSize: 10, color: '#64748b', fontFamily: 'monospace', marginBottom: 14, wordBreak: 'break-all' }}>
+                  SHA-256: {previewResult.sha256}
+                </div>
+
+                {/* Action Buttons */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    disabled={saving}
+                    onClick={handleSaveVideo}
+                    style={{ padding: '10px 14px', fontSize: 13, fontWeight: 700 }}
+                  >
+                    {saving ? 'Saving...' : '💾 Save to Video Library'}
+                  </button>
+                  <a
+                    href={previewResult.videoUrl}
+                    download={`auravo_${previewResult.aspectRatio.replace(':', '_')}_video.mp4`}
+                    className="btn"
+                    style={{
+                      padding: '10px 14px',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      textAlign: 'center',
+                      background: '#334155',
+                      color: '#f8fafc',
+                      textDecoration: 'none',
+                      borderRadius: 8,
+                    }}
+                  >
+                    ⬇️ Download MP4
+                  </a>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
+                  {onGoToAssetLibrary && (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={onGoToAssetLibrary}
+                      style={{ padding: '10px 14px', fontSize: 12, borderColor: '#38bdf8', color: '#38bdf8', fontWeight: 700 }}
+                    >
+                      🗄️ View in Asset Library
+                    </button>
+                  )}
+                  {onAnimateMore && selectedCharacter && (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => onAnimateMore(selectedCharacter.id)}
+                      style={{ padding: '10px 14px', fontSize: 12, borderColor: '#f59e0b', color: '#f59e0b', fontWeight: 700 }}
+                    >
+                      🎬 Animate Another Motion
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Video Studio Library (Persistent SQLite Records) */}
       <div
@@ -6049,83 +7643,52 @@ function VideoStudio({
                   flexDirection: 'column',
                 }}
               >
-                <div
-                  style={{
-                    height: 180,
-                    background: '#020617',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                    position: 'relative',
-                  }}
-                  onClick={() => setActiveModalVideo(v)}
-                >
+                <div style={{ position: 'relative', height: 160, background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   {v.thumbnailUrl ? (
                     <img src={v.thumbnailUrl} alt={v.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   ) : (
-                    <span style={{ fontSize: 40 }}>📹</span>
+                    <video src={v.videoUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   )}
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: 8,
-                      left: 8,
-                      background: 'rgba(15, 23, 42, 0.85)',
-                      color: '#f59e0b',
-                      padding: '2px 8px',
-                      borderRadius: 4,
-                      fontSize: 11,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {v.aspectRatio}
-                  </span>
                   <span
                     style={{
                       position: 'absolute',
                       bottom: 8,
                       right: 8,
-                      background: 'rgba(15, 23, 42, 0.85)',
+                      background: 'rgba(0,0,0,0.7)',
                       color: '#fff',
+                      fontSize: 10,
                       padding: '2px 6px',
                       borderRadius: 4,
-                      fontSize: 10,
+                      fontWeight: 700,
                     }}
                   >
-                    ⏱ {v.durationSec}s
+                    ⏱ {v.durationSec}s • {v.aspectRatio}
                   </span>
                 </div>
+
                 <div style={{ padding: 14, flex: 1, display: 'flex', flexDirection: 'column' }}>
-                  <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: 14, marginBottom: 4 }}>{v.title}</div>
-                  <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 12 }}>
-                    {v.resolution} • {Math.round((v.fileSize || 0) / 1024)} KB • ID #{v.id}
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>
+                    {v.title}
                   </div>
-                  <div style={{ marginTop: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 12 }}>
+                    ID #{v.id} • {v.resolution} • {Math.round(v.fileSize / 1024)} KB
+                  </div>
+
+                  <div style={{ marginTop: 'auto', display: 'flex', gap: 8 }}>
                     <button
                       type="button"
-                      className="btn"
+                      className="btn btn-gold"
                       onClick={() => setActiveModalVideo(v)}
-                      style={{ flex: 1, padding: '6px 8px', fontSize: 11, background: '#334155', color: '#f8fafc', borderRadius: 6 }}
+                      style={{ flex: 1, padding: '6px 10px', fontSize: 12, fontWeight: 700 }}
                     >
-                      ▶ Play
+                      ▶ Play Video
                     </button>
-                    {onGoToAssetLibrary && (
-                      <button
-                        type="button"
-                        className="btn btn-outline"
-                        onClick={onGoToAssetLibrary}
-                        style={{ padding: '6px 8px', fontSize: 11, borderColor: '#38bdf8', color: '#38bdf8', borderRadius: 6 }}
-                        title="View in Asset Library"
-                      >
-                        🗄️
-                      </button>
-                    )}
                     <button
                       type="button"
-                      className="btn"
+                      className="btn btn-danger"
                       onClick={() => handleDeleteVideo(v.id)}
-                      style={{ padding: '6px 8px', fontSize: 11, background: 'rgba(239, 68, 68, 0.2)', color: '#f87171', borderRadius: 6 }}
+                      style={{ padding: '6px 10px', fontSize: 12 }}
+                      title="Delete Video Asset"
                     >
                       🗑
                     </button>
@@ -6137,15 +7700,12 @@ function VideoStudio({
         )}
       </div>
 
-      {/* Video Detail Modal */}
+      {/* Video Playback Modal */}
       {activeModalVideo && (
         <div
           style={{
             position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
+            inset: 0,
             background: 'rgba(0, 0, 0, 0.85)',
             display: 'flex',
             alignItems: 'center',
@@ -6162,8 +7722,8 @@ function VideoStudio({
               maxWidth: 720,
               width: '100%',
               padding: 24,
-              border: '1px solid #475569',
-              boxShadow: '0 12px 48px rgba(0, 0, 0, 0.8)',
+              border: '1px solid #334155',
+              boxShadow: '0 20px 40px rgba(0, 0, 0, 0.6)',
             }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -6259,7 +7819,6 @@ function VideoStudio({
   );
 }
 
-// ==========================================
 // RAG Choreography & Knowledge Store Studio
 // ==========================================
 function RAGKnowledgeStudio() {
@@ -6675,6 +8234,7 @@ function App() {
   const [tab, setTab] = useState('Dashboard');
   const [activeCharacterId, setActiveCharacterId] = useState<number | null>(null);
   const [activeAnimationId, setActiveAnimationId] = useState<number | null>(null);
+  const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
   const [brands, setBrands] = useState<Row[]>([]);
   const [experimentsData, setExperimentsData] = useState<ExperimentsPayload | null>(null);
   const [selectedExperiment, setSelectedExperiment] = useState<HistoricalExperiment | null>(null);
@@ -6829,9 +8389,10 @@ function App() {
                   setActiveCharacterId(charId);
                   setTab('Motion Studio');
                 }}
-                onOpenInVideoStudio={(charId, animId) => {
+                onOpenInVideoStudio={(charId, animId, projId) => {
                   setActiveCharacterId(charId);
                   setActiveAnimationId(animId);
+                  setActiveProjectId(projId || null);
                   setTab('Video Studio');
                 }}
                 onOpenInAssetLibrary={() => setTab('Asset Library')}
@@ -6863,6 +8424,7 @@ function App() {
                 brands={brands}
                 initialCharacterId={activeCharacterId}
                 initialAnimationId={activeAnimationId}
+                initialProjectId={activeProjectId}
                 onGoToAssetLibrary={() => setTab('Asset Library')}
                 onAnimateMore={(charId) => {
                   setActiveCharacterId(charId);

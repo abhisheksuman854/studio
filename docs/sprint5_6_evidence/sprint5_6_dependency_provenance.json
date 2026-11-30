@@ -1,0 +1,118 @@
+{
+  "phase": "Product Sprint 5.6",
+  "document_id": "AURAVO-SPRINT-5.6-DEPENDENCY-PROVENANCE",
+  "evaluation_date": "2026-11-20",
+  "acquisition_status": "HALTED_BY_LICENCE_GATE",
+  "total_bytes_downloaded": 0,
+  "monetary_cost_spent": "$0.00",
+  "mandatory_gate_results": {
+    "gate_1_checkpoint_licence_verified": "FAIL",
+    "gate_2_zero_monetary_cost_compliance": "PASS",
+    "gate_3_isolated_environment_preserved": "PASS",
+    "gate_4_apple_mps_native_execution": "FAIL_UPSTREAM_HARDCODED_CUDA",
+    "gate_5_memory_safety_budget": "UNTESTED_ACQUISITION_HALTED",
+    "gate_6_full_body_animation_generated": "BLOCKED",
+    "gate_7_natural_wave_visually_accepted": "BLOCKED",
+    "gate_8_identity_background_stability": "BLOCKED",
+    "gate_9_canonical_assets_preserved": "PASS"
+  },
+  "final_status": "BLOCKED_BY_WEIGHT_LICENCE",
+  "artifacts": [
+    {
+      "name": "denoising_unet.pth",
+      "upstream_repo": "https://github.com/MooreThreads/Moore-AnimateAnyone",
+      "mirror_source": "https://huggingface.co/patrolli/AnimateAnyone/resolve/main/denoising_unet.pth",
+      "claimed_licence": "apache-2.0 (mirror tag only)",
+      "authoritative_licence": "UNVERIFIED",
+      "commercial_permission": false,
+      "size_bytes_estimated": 1820000000,
+      "sha256": null,
+      "acquired": false,
+      "reason_not_acquired": "Unverified commercial rights. Issue #170 unanswered by MooreThreads."
+    },
+    {
+      "name": "reference_unet.pth",
+      "upstream_repo": "https://github.com/MooreThreads/Moore-AnimateAnyone",
+      "mirror_source": "https://huggingface.co/patrolli/AnimateAnyone/resolve/main/reference_unet.pth",
+      "claimed_licence": "apache-2.0 (mirror tag only)",
+      "authoritative_licence": "UNVERIFIED",
+      "commercial_permission": false,
+      "size_bytes_estimated": 1820000000,
+      "sha256": null,
+      "acquired": false,
+      "reason_not_acquired": "Unverified commercial rights. Issue #170 unanswered by MooreThreads."
+    },
+    {
+      "name": "pose_guider.pth",
+      "upstream_repo": "https://github.com/MooreThreads/Moore-AnimateAnyone",
+      "mirror_source": "https://huggingface.co/patrolli/AnimateAnyone/resolve/main/pose_guider.pth",
+      "claimed_licence": "apache-2.0 (mirror tag only)",
+      "authoritative_licence": "UNVERIFIED",
+      "commercial_permission": false,
+      "size_bytes_estimated": 150000000,
+      "sha256": null,
+      "acquired": false,
+      "reason_not_acquired": "Unverified commercial rights. Issue #170 unanswered by MooreThreads."
+    },
+    {
+      "name": "motion_module.pth",
+      "upstream_repo": "https://github.com/MooreThreads/Moore-AnimateAnyone",
+      "mirror_source": "https://huggingface.co/patrolli/AnimateAnyone/resolve/main/motion_module.pth",
+      "claimed_licence": "apache-2.0 (mirror tag only)",
+      "authoritative_licence": "UNVERIFIED",
+      "commercial_permission": false,
+      "size_bytes_estimated": 450000000,
+      "sha256": null,
+      "acquired": false,
+      "reason_not_acquired": "Unverified commercial rights. Issue #170 unanswered by MooreThreads."
+    },
+    {
+      "name": "stable-diffusion-v1-5",
+      "upstream_repo": "https://huggingface.co/runwayml/stable-diffusion-v1-5",
+      "mirror_source": null,
+      "claimed_licence": "CreativeML OpenRAIL-M",
+      "authoritative_licence": "CreativeML OpenRAIL-M",
+      "commercial_permission": true,
+      "size_bytes_estimated": 3400000000,
+      "sha256": null,
+      "acquired": false,
+      "reason_not_acquired": "Acquisition halted due to primary UNet licence failure."
+    },
+    {
+      "name": "sd-vae-ft-mse",
+      "upstream_repo": "https://huggingface.co/stabilityai/sd-vae-ft-mse",
+      "mirror_source": null,
+      "claimed_licence": "CreativeML OpenRAIL-M",
+      "authoritative_licence": "CreativeML OpenRAIL-M",
+      "commercial_permission": true,
+      "size_bytes_estimated": 335000000,
+      "sha256": null,
+      "acquired": false,
+      "reason_not_acquired": "Acquisition halted due to primary UNet licence failure."
+    },
+    {
+      "name": "image_encoder",
+      "upstream_repo": "https://huggingface.co/lambdalabs/sd-image-variations-diffusers",
+      "mirror_source": null,
+      "claimed_licence": "OpenCLIP / MIT",
+      "authoritative_licence": "OpenCLIP / MIT",
+      "commercial_permission": true,
+      "size_bytes_estimated": 1250000000,
+      "sha256": null,
+      "acquired": false,
+      "reason_not_acquired": "Acquisition halted due to primary UNet licence failure."
+    },
+    {
+      "name": "DWPose ONNX Models",
+      "upstream_repo": "https://github.com/IDEA-Research/DWPose",
+      "mirror_source": "https://huggingface.co/yzd-v/DWPose",
+      "claimed_licence": "Apache-2.0",
+      "authoritative_licence": "Apache-2.0",
+      "commercial_permission": true,
+      "size_bytes_estimated": 260000000,
+      "sha256": null,
+      "acquired": false,
+      "reason_not_acquired": "Acquisition halted due to primary UNet licence failure."
+    }
+  ]
+}

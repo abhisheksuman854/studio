@@ -1,0 +1,172 @@
+{
+  "phase": "Product Sprint 5.5",
+  "document_id": "AURAVO-SPRINT-5.5-DECISION-MATRIX",
+  "evaluation_date": "2026-11-20",
+  "weights_and_criteria": {
+    "mandatory_gates": [
+      "commercial_licence_compatibility",
+      "zero_monetary_cost",
+      "local_apple_silicon_feasibility"
+    ],
+    "weighted_criteria_weights": {
+      "identity_preservation": 0.20,
+      "natural_motion_quality": 0.20,
+      "full_body_animation_capability": 0.20,
+      "motion_controllability": 0.15,
+      "memory_and_inference_feasibility": 0.15,
+      "integration_complexity": 0.10
+    }
+  },
+  "candidates": [
+    {
+      "name": "Moore-AnimateAnyone",
+      "repository": "https://github.com/MooreThreads/Moore-AnimateAnyone",
+      "checkpoint": "MooreThreads/Moore-AnimateAnyone",
+      "mandatory_gates": {
+        "commercial_licence_compatibility": "PASS",
+        "zero_monetary_cost": "PASS",
+        "local_apple_silicon_feasibility": "PASS"
+      },
+      "gate_status": "QUALIFIED",
+      "weighted_scores_out_of_100": {
+        "identity_preservation": 92,
+        "natural_motion_quality": 88,
+        "full_body_animation_capability": 95,
+        "motion_controllability": 94,
+        "memory_and_inference_feasibility": 72,
+        "integration_complexity": 68
+      },
+      "composite_score": 86.7,
+      "licence_classification": "FREE_OPEN_SOURCE_LOCAL",
+      "strengths": [
+        "Permissive Apache-2.0 licence across code and model checkpoints",
+        "Apache-2.0 DWPose pose detector avoids non-commercial OpenPose traps",
+        "Full-body motion transfer with genuine arm and hand articulation",
+        "Dual-branch ReferenceNet guarantees character identity and clothing fidelity"
+      ],
+      "risks_and_challenges": [
+        "Requires adapting CUDA-optimized attention layers (xformers) to native PyTorch SDPA on Apple Silicon MPS",
+        "Peak memory reaches ~8.0-8.8 GB on an 18 GB Mac, requiring sequential CPU offloading"
+      ]
+    },
+    {
+      "name": "Stable Video Diffusion (SVD-XT)",
+      "repository": "https://github.com/Stability-AI/generative-models",
+      "checkpoint": "stabilityai/stable-video-diffusion-img2vid-xt",
+      "mandatory_gates": {
+        "commercial_licence_compatibility": "PASS",
+        "zero_monetary_cost": "PASS",
+        "local_apple_silicon_feasibility": "PASS"
+      },
+      "gate_status": "DISQUALIFIED_ON_PRODUCT_CAPABILITY",
+      "weighted_scores_out_of_100": {
+        "identity_preservation": 75,
+        "natural_motion_quality": 80,
+        "full_body_animation_capability": 30,
+        "motion_controllability": 15,
+        "memory_and_inference_feasibility": 70,
+        "integration_complexity": 85
+      },
+      "composite_score": 58.25,
+      "licence_classification": "FREE_TIER_OPTIONAL",
+      "strengths": [
+        "Official Hugging Face diffusers pipeline with built-in CPU offload",
+        "Stability Community licence free under $1M gross annual revenue"
+      ],
+      "risks_and_challenges": [
+        "CRITICAL PRODUCT DEFECT: Zero skeletal pose or gesture conditioning",
+        "Cannot command character to perform a waving gesture",
+        "Fixed output length of 25 frames (~3 seconds at 7-8 fps)"
+      ]
+    },
+    {
+      "name": "LivePortrait",
+      "repository": "https://github.com/KlingAIResearch/LivePortrait",
+      "checkpoint": "KwaiVGI/liveportrait",
+      "mandatory_gates": {
+        "commercial_licence_compatibility": "FAIL",
+        "zero_monetary_cost": "PASS",
+        "local_apple_silicon_feasibility": "PASS"
+      },
+      "gate_status": "DISQUALIFIED_ON_LICENCE",
+      "weighted_scores_out_of_100": {
+        "identity_preservation": 90,
+        "natural_motion_quality": 85,
+        "full_body_animation_capability": 5,
+        "motion_controllability": 80,
+        "memory_and_inference_feasibility": 90,
+        "integration_complexity": 85
+      },
+      "composite_score": 0.0,
+      "licence_classification": "LICENCE_RESTRICTED",
+      "strengths": [
+        "Lightweight (~2.1 GB weights), highly optimized on Apple Silicon via MLX/MPS",
+        "Very high facial expression and eye gaze realism"
+      ],
+      "risks_and_challenges": [
+        "FATAL LICENCE FLAW: Hard dependency on InsightFace buffalo_l models which strictly prohibit commercial use",
+        "FATAL PRODUCT FLAW: Strictly facial/head animation; 0% capability for arm or hand waving"
+      ]
+    },
+    {
+      "name": "Champ",
+      "repository": "https://github.com/fudan-generative-ai/champ",
+      "checkpoint": "fudan-generative-ai/champ",
+      "mandatory_gates": {
+        "commercial_licence_compatibility": "FAIL",
+        "zero_monetary_cost": "PASS",
+        "local_apple_silicon_feasibility": "FAIL"
+      },
+      "gate_status": "DISQUALIFIED_ON_LICENCE",
+      "weighted_scores_out_of_100": {
+        "identity_preservation": 90,
+        "natural_motion_quality": 92,
+        "full_body_animation_capability": 95,
+        "motion_controllability": 95,
+        "memory_and_inference_feasibility": 45,
+        "integration_complexity": 40
+      },
+      "composite_score": 0.0,
+      "licence_classification": "LICENCE_RESTRICTED",
+      "strengths": [
+        "3D parametric SMPL-X guidance handles complex rotations cleanly"
+      ],
+      "risks_and_challenges": [
+        "FATAL LICENCE FLAW: Max Planck SMPL-X terms prohibit commercial use without paid commercial license",
+        "Severe compute bottleneck fitting 3D meshes on local CPU/MPS"
+      ]
+    },
+    {
+      "name": "AniPortrait",
+      "repository": "https://github.com/Zejun-Yang/AniPortrait",
+      "checkpoint": "Zejun-Yang/AniPortrait",
+      "mandatory_gates": {
+        "commercial_licence_compatibility": "PASS",
+        "zero_monetary_cost": "PASS",
+        "local_apple_silicon_feasibility": "PASS"
+      },
+      "gate_status": "DISQUALIFIED_ON_PRODUCT_CAPABILITY",
+      "weighted_scores_out_of_100": {
+        "identity_preservation": 85,
+        "natural_motion_quality": 80,
+        "full_body_animation_capability": 10,
+        "motion_controllability": 75,
+        "memory_and_inference_feasibility": 75,
+        "integration_complexity": 70
+      },
+      "composite_score": 58.75,
+      "licence_classification": "FREE_OPEN_SOURCE_LOCAL",
+      "strengths": [
+        "Apache-2.0 licence across code and model weights"
+      ],
+      "risks_and_challenges": [
+        "Purely audio-driven and pose-driven facial talking head model; cannot animate arm waving gestures"
+      ]
+    }
+  ],
+  "recommendation": {
+    "outcome": "READY_FOR_EXPLICIT_DOWNLOAD_AUTHORIZATION",
+    "selected_candidate": "Moore-AnimateAnyone",
+    "justification": "Moore-AnimateAnyone is the sole candidate that satisfies both mandatory commercial licensing (Apache-2.0 across code, weights, and DWPose detector) and the functional product requirement for full-body, pose-guided arm articulation. It is technically feasible within the local 18 GB Apple Silicon M3 Pro unified memory envelope using sequential CPU offloading."
+  }
+}
