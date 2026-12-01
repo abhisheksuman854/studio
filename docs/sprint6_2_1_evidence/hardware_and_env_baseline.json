@@ -1,0 +1,62 @@
+{
+  "sprintId": "AURAVO-PRODUCT-SPRINT-6.2.1",
+  "timestamp": "2026-12-01T12:18:44+05:30",
+  "repository": {
+    "path": "/Users/abhisheksuman/Documents/GitHub/studio",
+    "branch": "main",
+    "head": "d384ae3751308b48ba732cd9aea73e03a2d25878",
+    "databaseIntegrityCheck": "ok",
+    "databaseForeignKeyViolations": 0
+  },
+  "hardwareBaseline": {
+    "promptAssumed": "Apple M3 Pro, 18GB unified memory",
+    "actualModelName": "MacBook Air (MacBookAir10,1, MGN63HN/A)",
+    "actualChip": "Apple M1 (8 cores: 4 performance, 4 efficiency)",
+    "actualArchitecture": "arm64",
+    "actualUnifiedMemoryBytes": 8589934592,
+    "actualUnifiedMemoryGB": 8,
+    "macOSVersion": "26.0 (Build 25A354)",
+    "diskTotal": "228Gi",
+    "diskUsed": "188Gi",
+    "diskAvailable": "2.1Gi",
+    "diskCapacityPercent": 99,
+    "swapUsage": "total = 4096.00M, used = 3113.19M, free = 982.81M",
+    "vmStatPageSizeBytes": 16384,
+    "vmStatPages": {
+      "free": 3847,
+      "active": 110898,
+      "inactive": 107093,
+      "speculative": 3132,
+      "wiredDown": 101274
+    }
+  },
+  "pythonAndTooling": {
+    "systemPython3": "/usr/bin/python3 (3.9.6)",
+    "homebrewPython3": "/opt/homebrew/bin/python3 (3.14.6)",
+    "pyenvPython3": "/Users/abhisheksuman/.pyenv/versions/3.10.6/Library/Frameworks/Python.framework/Versions/3.10/bin/python3 (3.10.6)",
+    "ffmpeg": "/opt/homebrew/bin/ffmpeg (8.1.1)",
+    "installedInPyenv3106": {
+      "torch": "2.3.1 (mps_built=True, mps_available_unsandboxed=True)",
+      "PIL": "12.2.0",
+      "numpy": "2.2.6",
+      "PyYAML": "6.0.3",
+      "tqdm": "4.67.3"
+    },
+    "missingPackagesInPyenv3106": [
+      "cv2", "onnxruntime", "insightface", "mediapipe", "scipy",
+      "skimage", "imageio", "av", "diffusers", "transformers",
+      "facexlib", "gfpgan", "basicsr", "gradio"
+    ],
+    "modelCaches": {
+      "huggingfaceHub": "empty (only version.txt)",
+      "torchHubCheckpoints": "absent",
+      "insightface": "absent",
+      "localShareAuravo": "absent"
+    }
+  },
+  "primaryTestPortrait": {
+    "path": "docs/sprint6_1_4_evidence/candidates/candidate_2_seed505.png",
+    "sha256": "f868ccc0abb5cde9b89fdfcf7778abe551712a7b48e1f1e526e432895145ca8b",
+    "resolution": "1024x1024"
+  }
+}

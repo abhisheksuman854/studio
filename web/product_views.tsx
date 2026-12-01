@@ -45,6 +45,234 @@ const triggerDownload = async (url: string, preferredFilename?: string) => {
 };
 
 // ==========================================
+// 0. Runtime Capabilities Panel (Sprint 6.2.3)
+// ==========================================
+const CAPABILITY_BADGE_STYLE: Record<string, { bg: string; border: string; text: string; label: string }> = {
+  AVAILABLE: { bg: 'rgba(22, 163, 74, 0.16)', border: 'rgba(74, 222, 128, 0.45)', text: '#4ade80', label: 'Available' },
+  AVAILABLE_WITH_LIMITATIONS: { bg: 'rgba(245, 158, 11, 0.16)', border: 'rgba(251, 191, 36, 0.45)', text: '#fbbf24', label: 'Limited' },
+  UNAVAILABLE_HARDWARE: { bg: 'rgba(239, 68, 68, 0.15)', border: 'rgba(248, 113, 113, 0.4)', text: '#f87171', label: 'Hardware Required' },
+  UNAVAILABLE_DEPENDENCY: { bg: 'rgba(239, 68, 68, 0.15)', border: 'rgba(248, 113, 113, 0.4)', text: '#f87171', label: 'Missing Runtime' },
+  UNAVAILABLE_MODEL: { bg: 'rgba(148, 163, 184, 0.16)', border: 'rgba(148, 163, 184, 0.4)', text: '#cbd5e1', label: 'Model Missing' },
+  UNAVAILABLE_LICENCE: { bg: 'rgba(239, 68, 68, 0.15)', border: 'rgba(248, 113, 113, 0.4)', text: '#f87171', label: 'Licence Restricted' },
+  UNAVAILABLE_RESOURCE: { bg: 'rgba(245, 158, 11, 0.16)', border: 'rgba(251, 191, 36, 0.45)', text: '#fbbf24', label: 'Resource Busy' },
+  NOT_IMPLEMENTED: { bg: 'rgba(100, 116, 139, 0.18)', border: 'rgba(148, 163, 184, 0.35)', text: '#94a3b8', label: 'Not Implemented' },
+};
+
+let sharedCapabilitiesCache: any | null = null;
+let sharedCapabilitiesInflight: Promise<any> | null = null;
+
+const SAFE_CORE_FALLBACK_FEATURES = new Set(['characterLibrary', 'vectorCharacterGeneration']);
+
+export type NormalizedFeatureState = 'AVAILABLE' | 'UNAVAILABLE' | 'UNKNOWN' | 'FALLBACK_AVAILABLE' | 'EXPERIMENTAL';
+
+export function getFeatureGate(caps: any | null, featureKey: string): {
+  allowed: boolean;
+  status: string;
+  normalizedState: NormalizedFeatureState;
+  reason: string | null;
+  limitations: string[];
+} {
+  // Fail-closed for expensive optional features when capability data is missing/malformed
+  if (!caps || typeof caps !== 'object' || !caps.features || typeof caps.features !== 'object') {
+    if (SAFE_CORE_FALLBACK_FEATURES.has(featureKey)) {
+      return {
+        allowed: true,
+        status: 'FALLBACK_AVAILABLE',
+        normalizedState: 'FALLBACK_AVAILABLE',
+        reason: 'Capability probe unavailable; core library/vector fallback remains active.',
+        limitations: [],
+      };
+    }
+    return {
+      allowed: false,
+      status: 'UNKNOWN',
+      normalizedState: 'UNKNOWN',
+      reason: 'Capability status unknown; feature disabled until runtime verification succeeds.',
+      limitations: [],
+    };
+  }
+  const feat = caps.features[featureKey];
+  if (!feat || typeof feat.status !== 'string') {
+    if (SAFE_CORE_FALLBACK_FEATURES.has(featureKey)) {
+      return {
+        allowed: true,
+        status: 'FALLBACK_AVAILABLE',
+        normalizedState: 'FALLBACK_AVAILABLE',
+        reason: null,
+        limitations: [],
+      };
+    }
+    return {
+      allowed: false,
+      status: 'UNKNOWN',
+      normalizedState: 'UNKNOWN',
+      reason: 'Feature capability status missing; disabled fail-closed.',
+      limitations: [],
+    };
+  }
+  const allowed = feat.status === 'AVAILABLE' || feat.status === 'AVAILABLE_WITH_LIMITATIONS';
+  const isExperimental = featureKey === 'facialAnimation' && allowed;
+  const normalizedState: NormalizedFeatureState = !allowed
+    ? 'UNAVAILABLE'
+    : isExperimental
+    ? 'EXPERIMENTAL'
+    : 'AVAILABLE';
+  return {
+    allowed,
+    status: feat.status,
+    normalizedState,
+    reason: feat.reason || null,
+    limitations: Array.isArray(feat.limitations) ? feat.limitations : [],
+  };
+}
+
+export function useAuravoCapabilities() {
+  const [caps, setCaps] = useState<any | null>(sharedCapabilitiesCache);
+  const [capError, setCapError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadCapabilities = async (forceRefresh = false) => {
+    setRefreshing(true);
+    try {
+      if (!forceRefresh && sharedCapabilitiesCache) {
+        setCaps(sharedCapabilitiesCache);
+        setCapError(null);
+        return;
+      }
+      if (!forceRefresh && sharedCapabilitiesInflight) {
+        const data = await sharedCapabilitiesInflight;
+        setCaps(data);
+        setCapError(null);
+        return;
+      }
+      const req = api('GET', forceRefresh ? '/capabilities?refresh=1' : '/capabilities');
+      if (!forceRefresh) sharedCapabilitiesInflight = req;
+      const data = await req;
+      if (!data || typeof data !== 'object' || !data.features || typeof data.features !== 'object') {
+        throw new Error('Malformed capabilities payload');
+      }
+      sharedCapabilitiesCache = data;
+      setCaps(data);
+      setCapError(null);
+    } catch {
+      sharedCapabilitiesCache = null;
+      setCaps(null);
+      setCapError('Runtime capability check unavailable; optional expensive features disabled (core workspace usable).');
+    } finally {
+      sharedCapabilitiesInflight = null;
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    loadCapabilities(false);
+  }, []);
+
+  return { caps, capError, refreshing, refresh: () => loadCapabilities(true) };
+}
+
+export function RuntimeCapabilitiesCard() {
+  const { caps, capError, refreshing, refresh } = useAuravoCapabilities();
+  const [showDetails, setShowDetails] = useState(false);
+
+  const featureRows = caps?.features
+    ? [
+        { key: 'characterLibrary', name: 'Character Library', cap: caps.features.characterLibrary },
+        { key: 'vectorCharacterGeneration', name: 'Vector Character Generation', cap: caps.features.vectorCharacterGeneration },
+        { key: 'localSdxlPortraitGeneration', name: 'Local SDXL Portraits', cap: caps.features.localSdxlPortraitGeneration },
+        { key: 'motionGeneration', name: 'Motion Studio (2D Kinematic)', cap: caps.features.motionGeneration },
+        { key: 'kineticPortraiture', name: 'Kinetic Portraiture (FFmpeg)', cap: caps.features.kineticPortraiture },
+        { key: 'facialAnimation', name: 'Experimental 2D Facial Animation', cap: caps.features.facialAnimation },
+        { key: 'neuralPortraitAnimation', name: 'Neural Portrait Animation', cap: caps.features.neuralPortraitAnimation },
+        { key: 'videoExport', name: 'Video Studio Export', cap: caps.features.videoExport },
+      ]
+    : [];
+
+  return (
+    <div className="card" style={{ padding: '16px 20px', marginBottom: 24, border: '1px solid #334155' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>Machine Runtime Capabilities</div>
+          <div style={{ fontSize: 11, color: '#94a3b8' }}>
+            {caps?.host
+              ? `${caps.host.os} (${caps.host.arch}) · ${Math.round((caps.host.totalRamBytes || 0) / (1024 * 1024 * 1024))} GB RAM · GPU: ${(caps.host.gpuBackends || ['cpu']).join(', ')}`
+              : capError || 'Checking local machine capabilities...'}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => setShowDetails((v) => !v)}
+            style={{ fontSize: 11, padding: '4px 10px' }}
+          >
+            {showDetails ? 'Hide Diagnostics' : 'Diagnostics'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline"
+            disabled={refreshing}
+            onClick={refresh}
+            style={{ fontSize: 11, padding: '4px 10px' }}
+          >
+            {refreshing ? 'Checking...' : 'Refresh'}
+          </button>
+        </div>
+      </div>
+
+      {featureRows.length > 0 && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
+          {featureRows.map((row) => {
+            const st = row.cap?.status || 'NOT_IMPLEMENTED';
+            const badge = CAPABILITY_BADGE_STYLE[st] || CAPABILITY_BADGE_STYLE.NOT_IMPLEMENTED;
+            return (
+              <div
+                key={row.key}
+                style={{
+                  background: '#0f172a',
+                  border: '1px solid #1e293b',
+                  borderRadius: 8,
+                  padding: '8px 10px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: '#e2e8f0' }}>{row.name}</span>
+                  <span
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 700,
+                      padding: '2px 6px',
+                      borderRadius: 4,
+                      background: badge.bg,
+                      border: `1px solid ${badge.border}`,
+                      color: badge.text,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {badge.label}
+                  </span>
+                </div>
+                {row.cap?.reason && (
+                  <div style={{ fontSize: 10, color: '#94a3b8', lineHeight: 1.35 }}>{row.cap.reason}</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {showDetails && caps?.host && (
+        <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #1e293b', fontSize: 11, color: '#94a3b8', fontFamily: 'monospace' }}>
+          FFmpeg: {caps.host.ffmpegAvailable ? caps.host.ffmpegVersion || 'available' : 'unavailable'} | Python:{' '}
+          {caps.host.pythonAvailable ? `${caps.host.pythonVersion} (${caps.host.pythonSource})` : 'unavailable'} | MPS:{' '}
+          {String(caps.host.mpsAvailable)} | CUDA: {String(caps.host.cudaAvailable)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ==========================================
 // 1. Dashboard View: Creative Workspace Hub
 // ==========================================
 export function DashboardView({
@@ -226,6 +454,9 @@ export function DashboardView({
           ))}
         </div>
       </div>
+
+      {/* Machine Runtime Capabilities (Sprint 6.2.3) */}
+      <RuntimeCapabilitiesCard />
 
       {/* KPI Counters Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 24 }}>

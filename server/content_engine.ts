@@ -222,7 +222,7 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
   const tts = new LocalTTSProvider();
   const imageProvider = new LocalImageProvider();
   const videoProvider = new FFmpegVideoProvider();
-  const characterGen = new CharacterGeneratorProvider(db);
+  const characterGen = new CharacterGeneratorProvider(db, providers?.coordinator);
 
   // RAG Choreography & Consistency Knowledge Store API (Tenant-Scoped)
   router.get('/rag/knowledge', (req: Request, res: Response) => {

@@ -441,8 +441,16 @@ test('22. Dummy Worker 9 (Ignores SIGTERM): escalates to SIGKILL and terminates'
     terminationGracePeriodMs: 250, // Short grace period before SIGKILL
   });
 
+  const startedPromise = new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('worker_started timeout')), 3000);
+    supervisor.once('worker_started', () => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
   const execPromise = supervisor.execute();
-  await new Promise((r) => setTimeout(r, 150));
+  await startedPromise;
+  assert.equal(supervisor.getState(), 'RUNNING');
 
   await supervisor.cancel('FORCE_CANCEL');
   const result = await execPromise;

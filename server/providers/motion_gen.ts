@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { DB } from '../db.js';
+import { resolvePythonRuntime } from '../runtime/python_runtime.js';
+import { withResourceAdmission, WORKLOAD_PROFILES } from '../runtime/resource_admission.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -642,24 +644,13 @@ export class MotionGeneratorProvider {
 
     const isTestMockRequested = options.testMock === true || process.env.AURAVO_TEST_MOCK_GEN === '1';
 
-    // 5. Resource coordinator admission reservation if active
-    let reservationId: string | null = null;
-    if (this.coordinator && typeof this.coordinator.requestReservation === 'function') {
-      try {
-        const res = await this.coordinator.requestReservation({
-          resourceType: 'CPU_VIDEO_RENDER',
-          requesterId: `motion_gen_${options.characterId}_${timestamp}`,
-          priority: 'NORMAL',
-        });
-        if (res && res.reservationId) {
-          reservationId = res.reservationId;
-        }
-      } catch (coordErr: any) {
-        console.warn(`[MotionGenerator] Coordinator reservation deferred: ${coordErr.message}`);
-      }
-    }
-
-    try {
+    // 5. Unified resource coordinator admission reservation
+    const ownerId = `motion_gen_${options.characterId}_${timestamp}`;
+    return withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.MOTION_2D,
+      ownerId,
+      async () => {
       let modelUsed = 'AURAVO_LOCAL_KINEMATIC_PYTORCH_V1';
       let licence = 'BSD-3-Clause (PyTorch Tensor Engine) + GPL/LGPL (FFmpeg)';
       let meanDiff = 0.015;
@@ -669,21 +660,15 @@ export class MotionGeneratorProvider {
       let cornerRegionDiff = 0.0;
       let firstFrameDiffToSource = 0.0;
 
-      const pythonCandidates = process.env.AURAVO_PYTHON_BIN
-        ? [process.env.AURAVO_PYTHON_BIN]
-        : [
-            path.resolve(process.env.HOME || '', '.local/share/auravo/venvs/phase2a/bin/python'),
-            path.resolve(process.env.HOME || '', '.pyenv/versions/3.10.6/bin/python3'),
-            '/opt/homebrew/bin/python3',
-            'python3',
-          ].filter(Boolean) as string[];
+      const pyRes = await resolvePythonRuntime({ requiredModules: ['torch', 'PIL', 'numpy'] });
+      const pythonCandidates = pyRes.executablePath ? [pyRes.executablePath] : [];
 
       const scriptPath = path.resolve('./server/scripts/generate_motion.py');
       let pythonRan = false;
 
       if (fs.existsSync(scriptPath) && !isTestMockRequested) {
         for (const pyBin of pythonCandidates) {
-          if (!fs.existsSync(pyBin)) continue;
+          if (pyBin !== 'python3' && !fs.existsSync(pyBin)) continue;
           try {
             const { stdout } = await execFileAsync(
               pyBin,
@@ -784,12 +769,8 @@ export class MotionGeneratorProvider {
         licence,
         runtimeSec: Math.round(durTotal * 100) / 100,
       };
-    } finally {
-      if (reservationId && this.coordinator && typeof this.coordinator.releaseReservation === 'function') {
-        try {
-          await this.coordinator.releaseReservation(reservationId);
-        } catch (_) {}
-      }
-    }
+    },
+    { enforceHeadroom: true },
+    );
   }
 }

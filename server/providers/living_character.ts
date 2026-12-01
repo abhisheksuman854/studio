@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import type { DB } from '../db.js';
 import { resolveDiskPath } from './kinetic_portraiture.js';
+import { resolvePythonRuntime } from '../runtime/python_runtime.js';
+import { withResourceAdmission, WORKLOAD_PROFILES, runManagedChildProcess } from '../runtime/resource_admission.js';
 
 export interface FacialLandmarks {
   detected: boolean;
@@ -68,12 +70,16 @@ export class LivingCharacterProvider {
     this.db = db;
     this.coordinator = coordinator;
     
-    // Virtual environment python with PyTorch and Pillow
-    const venvPython = '/Users/abhisheksuman/.local/share/auravo/venvs/phase2a/bin/python';
-    this.pythonPath = fs.existsSync(venvPython) ? venvPython : 'python3';
+    const envBin = process.env.AURAVO_PYTHON_BIN?.trim();
+    this.pythonPath = envBin || 'python3';
     this.scriptPath = path.resolve(process.cwd(), 'server', 'scripts', 'generate_facial_motion.py');
     this.storageDir = path.resolve(process.cwd(), 'data', 'storage', 'living');
     fs.mkdirSync(this.storageDir, { recursive: true });
+  }
+
+  private async getResolvedPython(): Promise<string> {
+    const res = await resolvePythonRuntime({ requiredModules: ['torch', 'PIL', 'numpy'] });
+    return res.executablePath || this.pythonPath;
   }
 
   /**
@@ -85,30 +91,12 @@ export class LivingCharacterProvider {
       throw new Error(`Landmark detector binary not found at ${binPath}`);
     }
 
-    return new Promise((resolve, reject) => {
-      const child = spawn(binPath, [imageDiskPath]);
-      let stdout = '';
-      let stderr = '';
-
-      child.stdout.on('data', (d) => { stdout += d.toString(); });
-      child.stderr.on('data', (d) => { stderr += d.toString(); });
-
-      child.on('close', (code) => {
-        if (code !== 0) {
-          return reject(new Error(`detect_face_landmarks exited with code ${code}: ${stderr}`));
-        }
-        try {
-          const idx = stdout.indexOf('{');
-          if (idx === -1) {
-            return reject(new Error(`Invalid landmark output: ${stdout}`));
-          }
-          const parsed = JSON.parse(stdout.slice(idx));
-          resolve(parsed);
-        } catch (err: any) {
-          reject(new Error(`Failed to parse landmark JSON: ${err.message}`));
-        }
-      });
-    });
+    const res = await runManagedChildProcess(binPath, [imageDiskPath], { timeoutMs: 15_000 });
+    const idx = res.stdout.indexOf('{');
+    if (idx === -1) {
+      throw new Error(`Invalid landmark output: ${res.stdout}`);
+    }
+    return JSON.parse(res.stdout.slice(idx));
   }
 
   /**
@@ -150,24 +138,26 @@ img.save("${outputPath}", "PNG")
 print("OK")
 `;
 
-    return new Promise((resolve, reject) => {
-      const child = spawn(this.pythonPath, ['-c', pyCode], {
-        cwd: process.cwd(),
-      });
-
-      let stderr = '';
-      child.stderr.on('data', (d) => { stderr += d.toString(); });
-
-      child.on('close', (code) => {
-        if (code !== 0 || !fs.existsSync(outputPath)) {
-          return reject(new Error(`Render frame failed with code ${code}: ${stderr}`));
+    const pyBin = await this.getResolvedPython();
+    return withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.LIVING_CHARACTER_2D,
+      `living_preview_${Date.now()}`,
+      async () => {
+        await runManagedChildProcess(pyBin, ['-c', pyCode], {
+          cwd: process.cwd(),
+          timeoutMs: 30_000,
+        });
+        if (!fs.existsSync(outputPath)) {
+          throw new Error('Render frame failed: output image was not created');
         }
-        resolve({
+        return {
           imagePath: outputPath,
           relativeUrl: `/data/storage/living/${frameId}`,
-        });
-      });
-    });
+        };
+      },
+      { enforceHeadroom: true },
+    );
   }
 
   /**
@@ -200,42 +190,42 @@ print("OK")
       '--fps', fps.toString(),
     ];
 
-    return new Promise((resolve, reject) => {
-      const child = spawn(this.pythonPath, args, {
-        cwd: process.cwd(),
-      });
-
-      let stderr = '';
-      child.stderr.on('data', (d) => { stderr += d.toString(); });
-
-      child.on('close', (code) => {
-        const expectedMp4 = path.join(tempFramesDir, 'sprint6_0_exported_living_character.mp4');
-        if (code !== 0 || !fs.existsSync(expectedMp4)) {
-          return reject(new Error(`Sequence generation failed with code ${code}: ${stderr}`));
-        }
-
-        // Move to destination
-        fs.renameSync(expectedMp4, mp4Path);
-
-        // Cleanup temporary raw frames directory
+    const pyBin = await this.getResolvedPython();
+    return withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.LIVING_CHARACTER_2D,
+      `living_seq_${Date.now()}`,
+      async () => {
         try {
-          fs.rmSync(tempFramesDir, { recursive: true, force: true });
-        } catch (_) {}
-
-        // Compute SHA-256
-        const hash = crypto.createHash('sha256');
-        hash.update(fs.readFileSync(mp4Path));
-        const sha256 = hash.digest('hex');
-
-        resolve({
-          mp4Path,
-          relativeUrl: `/data/storage/living/${fileName}`,
-          durationSec: duration,
-          fps,
-          sha256,
-        });
-      });
-    });
+          await runManagedChildProcess(pyBin, args, {
+            cwd: process.cwd(),
+            timeoutMs: 180_000,
+          });
+          const expectedMp4 = path.join(tempFramesDir, 'sprint6_0_exported_living_character.mp4');
+          if (!fs.existsSync(expectedMp4)) {
+            throw new Error('Sequence generation failed: output MP4 missing');
+          }
+          fs.renameSync(expectedMp4, mp4Path);
+          const hash = crypto.createHash('sha256');
+          hash.update(fs.readFileSync(mp4Path));
+          const sha256 = hash.digest('hex');
+          return {
+            mp4Path,
+            relativeUrl: `/data/storage/living/${fileName}`,
+            durationSec: duration,
+            fps,
+            sha256,
+          };
+        } finally {
+          try {
+            if (fs.existsSync(tempFramesDir)) {
+              fs.rmSync(tempFramesDir, { recursive: true, force: true });
+            }
+          } catch (_) {}
+        }
+      },
+      { enforceHeadroom: true },
+    );
   }
 
   /**
@@ -383,31 +373,34 @@ print("OK")
       '--output_clip', finalMp4Path,
     ];
 
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(this.pythonPath, args, { cwd: process.cwd() });
-      let stderr = '';
-      child.stderr.on('data', (d) => { stderr += d.toString(); });
-      child.on('close', (code) => {
-        if (code !== 0 || !fs.existsSync(finalMp4Path)) {
-          return reject(new Error(`Clip generation failed with code ${code}: ${stderr}`));
+    const pyBin = await this.getResolvedPython();
+    await withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.LIVING_CHARACTER_2D,
+      `living_clip_${characterId}_${Date.now()}`,
+      async () => {
+        try {
+          await runManagedChildProcess(pyBin, args, { cwd: process.cwd(), timeoutMs: 180_000 });
+          if (!fs.existsSync(finalMp4Path)) {
+            throw new Error('Clip generation failed: output MP4 missing');
+          }
+        } finally {
+          try { fs.rmSync(tempFramesDir, { recursive: true, force: true }); } catch (_) {}
         }
-        // Cleanup temp frames directory
-        try { fs.rmSync(tempFramesDir, { recursive: true, force: true }); } catch (_) {}
-        resolve();
-      });
-    });
+      },
+      { enforceHeadroom: true },
+    );
 
     // Extract thumbnail at ~0.5s or frame 0
-    await new Promise<void>((resolve) => {
-      const thumbCmd = spawn('ffmpeg', [
+    try {
+      await runManagedChildProcess('ffmpeg', [
         '-y',
         '-ss', Math.min(0.5, duration / 2.0).toString(),
         '-i', finalMp4Path,
         '-vframes', '1',
         finalThumbPath,
-      ]);
-      thumbCmd.on('close', () => resolve());
-    });
+      ], { timeoutMs: 15_000 });
+    } catch (_) {}
 
     // SHA-256 and file size
     const hash = crypto.createHash('sha256');

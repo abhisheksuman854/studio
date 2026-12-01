@@ -5,6 +5,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { DB } from '../db.js';
 import { LocalTTSProvider } from './tts.js';
+import { resolvePythonRuntime } from '../runtime/python_runtime.js';
+import { withResourceAdmission, WORKLOAD_PROFILES } from '../runtime/resource_admission.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -315,23 +317,13 @@ export class VideoStudioProvider {
     const contactSheetPath = path.join(videosDir, contactSheetFilename);
     const contactSheetUrl = `/api/media/videos/${contactSheetFilename}`;
 
-    // 4. Resource coordinator admission reservation if active
-    let reservationId: string | null = null;
-    if (this.coordinator && typeof this.coordinator.requestReservation === 'function') {
-      try {
-        const res = await this.coordinator.requestReservation({
-          resourceType: 'CPU_VIDEO_RENDER',
-          requesterId: `video_studio_${options.characterId}_${timestamp}`,
-          priority: 'NORMAL',
-        });
-        if (res && res.reservationId) {
-          reservationId = res.reservationId;
-        }
-      } catch (err) {
-        console.warn('[VideoStudio] Coordinator reservation request failed:', err);
-      }
-    }
-
+    // 4. Unified resource coordinator admission reservation
+    const ownerId = `video_studio_${options.characterId}_${timestamp}`;
+    return withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.VIDEO_COMPOSE,
+      ownerId,
+      async () => {
     let tempNarrationPath: string | null = null;
     let tempOverlayPath: string | null = null;
 
@@ -365,7 +357,8 @@ export class VideoStudioProvider {
 
       if (needsOverlay) {
         tempOverlayPath = path.join(videosDir, `ovr_${timestamp}_${Math.random().toString(36).slice(2, 6)}.png`);
-        const pythonBin = getPythonPath();
+        const pyRes = await resolvePythonRuntime({ requiredModules: ['PIL'] });
+        const pythonBin = pyRes.executablePath || getPythonPath();
         const overlayScript = path.resolve('./server/scripts/generate_video_overlay.py');
 
         const args = [
@@ -585,12 +578,9 @@ export class VideoStudioProvider {
       if (tempOverlayPath && fs.existsSync(tempOverlayPath)) {
         try { fs.unlinkSync(tempOverlayPath); } catch (_) {}
       }
-      // Release coordinator reservation
-      if (reservationId && this.coordinator && typeof this.coordinator.releaseReservation === 'function') {
-        try {
-          await this.coordinator.releaseReservation(reservationId);
-        } catch (_) {}
-      }
     }
+    },
+    { enforceHeadroom: true },
+    );
   }
 }

@@ -6,6 +6,12 @@ import process from 'node:process';
 
 const requestId = process.env.WORKER_REQUEST_ID || 'req_dummy_default';
 
+process.on('SIGTERM', () => {
+  // Explicitly ignore SIGTERM
+  process.stderr.write('SIGTERM received but intentionally ignored by test worker\n');
+});
+
+// Signal readiness ONLY AFTER SIGTERM handler is registered
 process.stdout.write(JSON.stringify({
   type: 'START',
   version: '1.0',
@@ -14,11 +20,6 @@ process.stdout.write(JSON.stringify({
   pid: process.pid,
   timestamp: Date.now()
 }) + '\n');
-
-process.on('SIGTERM', () => {
-  // Explicitly ignore SIGTERM
-  process.stderr.write('SIGTERM received but intentionally ignored by test worker\n');
-});
 
 setInterval(() => {}, 10000);
 

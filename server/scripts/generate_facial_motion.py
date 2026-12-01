@@ -56,13 +56,12 @@ class LivingCharacterEngine:
         self.orig_pil = Image.open(image_path).convert("RGB")
         self.width, self.height = self.orig_pil.size
         
+        # Bicubic grid_sample is unsupported on PyTorch MPS (<=2.3.x), so keep tensor ops on CPU
+        # where 1024x1024 bicubic sampling takes ~35ms/frame with zero MPS NaN/fallback issues.
         if device is None:
-            if torch.backends.mps.is_available():
-                self.device = torch.device("mps")
-            else:
-                self.device = torch.device("cpu")
+            self.device = torch.device("cpu")
         else:
-            self.device = torch.device(device)
+            self.device = torch.device("cpu" if device == "mps" else device)
             
         # Convert image to torch tensor normalized to [-1, 1], shape (1, 3, H, W)
         img_np = np.array(self.orig_pil, dtype=np.float32) / 255.0
@@ -172,38 +171,92 @@ class LivingCharacterEngine:
         xs = torch.linspace(0, W - 1, W, device=self.device)
         grid_y, grid_x = torch.meshgrid(ys, xs, indexing="ij")
         
+        # Helper: compute exact per-column upper and lower eyelid contours from 6 Apple Vision eye landmarks
+        def compute_eye_contours(eye_pts):
+            # Sort by x to find left-most and right-most canthi
+            by_x = sorted(eye_pts, key=lambda p: p["x"])
+            p_left = by_x[0]
+            p_right = by_x[-1]
+            x_min_e, x_max_e = p_left["x"], p_right["x"]
+            mid_pts = by_x[1:-1]
+            # Line connecting inner and outer canthi
+            dx_lr = max(x_max_e - x_min_e, 1e-4)
+            slope_lr = (p_right["y"] - p_left["y"]) / dx_lr
+
+            upper_pts = [p_left]
+            lower_pts = [p_left]
+            for pt in mid_pts:
+                y_line = p_left["y"] + slope_lr * (pt["x"] - x_min_e)
+                if pt["y"] <= y_line:
+                    upper_pts.append(pt)
+                else:
+                    lower_pts.append(pt)
+            upper_pts.append(p_right)
+            lower_pts.append(p_right)
+
+            upper_pts.sort(key=lambda p: p["x"])
+            lower_pts.sort(key=lambda p: p["x"])
+
+            ux = np.array([p["x"] for p in upper_pts], dtype=np.float32)
+            uy = np.array([p["y"] for p in upper_pts], dtype=np.float32)
+            lx_arr = np.array([p["x"] for p in lower_pts], dtype=np.float32)
+            ly_arr = np.array([p["y"] for p in lower_pts], dtype=np.float32)
+
+            # Smoothly upsample through exact landmark points (no overshoot at corners)
+            x_1d = np.linspace(0, W - 1, W, dtype=np.float32)
+            # Add gentle mid-point smoothing by blending linear interp with quadratic fit only inside [x_min, x_max]
+            y_u_lin = np.interp(x_1d, ux, uy).astype(np.float32)
+            y_l_lin = np.interp(x_1d, lx_arr, ly_arr).astype(np.float32)
+            if len(ux) >= 3:
+                poly_u = np.poly1d(np.polyfit(ux, uy, 2))(x_1d).astype(np.float32)
+                y_upper_1d = 0.5 * y_u_lin + 0.5 * poly_u
+            else:
+                y_upper_1d = y_u_lin
+            if len(lx_arr) >= 3:
+                poly_l = np.poly1d(np.polyfit(lx_arr, ly_arr, 2))(x_1d).astype(np.float32)
+                y_lower_1d = 0.65 * y_l_lin + 0.35 * poly_l
+            else:
+                y_lower_1d = y_l_lin
+
+            y_upper_t = torch.from_numpy(y_upper_1d).to(self.device).unsqueeze(0).expand(H, W)
+            y_lower_t = torch.from_numpy(y_lower_1d).to(self.device).unsqueeze(0).expand(H, W)
+            return x_min_e, x_max_e, y_upper_t, y_lower_t
+
         # =========================================================================
-        # 1. REMEDIATED EYE GAZE (Rigid Iris/Pupil Body within Anatomical Aperture)
+        # 1. REMEDIATED EYE GAZE (Circular Rigid Iris within Anatomical Eye Contour)
         # =========================================================================
         if abs(gaze_x) > 1e-4 or abs(gaze_y) > 1e-4:
             gx = math.tanh(gaze_x)
             gy = math.tanh(gaze_y)
             
-            for pupil, e_center, e_w, e_h in [
-                (self.lpupil, self.leye_center, self.leye_width, self.leye_height),
-                (self.rpupil, self.reye_center, self.reye_width, self.reye_height),
+            for eye_pts, pupil, e_center, e_w, e_h in [
+                (self.landmarks["leftEye"], self.lpupil, self.leye_center, self.leye_width, self.leye_height),
+                (self.landmarks["rightEye"], self.rpupil, self.reye_center, self.reye_width, self.reye_height),
             ]:
-                max_dx = e_w * 0.16
-                max_dy = e_h * 0.12
+                x_min_e, x_max_e, y_upper_t, y_lower_t = compute_eye_contours(eye_pts)
+                max_dx = e_w * 0.10
+                max_dy = e_h * 0.08
                 
-                # Rigid iris disk: radius approx 20% of eye width
-                r_iris = e_w * 0.20
-                d_pupil = torch.sqrt((grid_x - pupil["x"]) ** 2 + (grid_y - pupil["y"]) ** 2)
+                # Rigid iris disk centered on eye center so entire iris+limbus stays circular
+                r_iris = e_w * 0.28
+                d_pupil = torch.sqrt((grid_x - pupil["x"]) ** 2 + (grid_y - e_center[1]) ** 2)
                 
-                # Rigid core: 1.0 inside iris, smooth cosine transition in sclera up to 2.0*r_iris
                 iris_weight = torch.zeros_like(d_pupil)
                 inside_iris = d_pupil <= r_iris
-                transition_zone = (d_pupil > r_iris) & (d_pupil <= 2.0 * r_iris)
+                transition_zone = (d_pupil > r_iris) & (d_pupil <= 1.5 * r_iris)
                 
                 iris_weight[inside_iris] = 1.0
-                rel_d = (d_pupil[transition_zone] - r_iris) / r_iris
+                rel_d = (d_pupil[transition_zone] - r_iris) / (0.5 * r_iris)
                 iris_weight[transition_zone] = 0.5 * (1.0 + torch.cos(math.pi * rel_d))
                 
-                # Anatomical eye aperture mask: drops smoothly to 0 at eyelid edges
-                d2_socket = ((grid_x - e_center[0]) / (e_w * 0.50)) ** 2 + ((grid_y - e_center[1]) / (e_h * 0.52)) ** 2
-                socket_envelope = torch.clamp(1.0 - d2_socket, 0.0, 1.0) ** 1.5
+                # Mask strictly inside the anatomical eyelid contour (smooth 2px feather at lash margins)
+                margin_px = 2.5
+                in_x = torch.clamp(torch.minimum(grid_x - x_min_e, x_max_e - grid_x) / 3.0, 0.0, 1.0)
+                in_y_top = torch.clamp((grid_y - (y_upper_t - 1.0)) / margin_px, 0.0, 1.0)
+                in_y_bot = torch.clamp(((y_lower_t + 1.5) - grid_y) / margin_px, 0.0, 1.0)
+                aperture_mask = in_x * in_y_top * in_y_bot
                 
-                combined_gaze = iris_weight * socket_envelope
+                combined_gaze = iris_weight * aperture_mask
                 
                 g_disp_x = (-gx * max_dx * combined_gaze) / (W / 2.0)
                 g_disp_y = (-gy * max_dy * combined_gaze) / (H / 2.0)
@@ -212,55 +265,10 @@ class LivingCharacterEngine:
                 disp[0, :, :, 1] += g_disp_y
 
         # =========================================================================
-        # 2. REMEDIATED EYE BLINKING (Continuous C1-Smooth Palpebral Rolling & Natural Occlusion)
+        # 2. REMEDIATED EYE BLINKING (Moved to seam-free eyelid compositing in render_frame)
         # =========================================================================
-        for blink_val, eye_pts, e_center, e_w, e_h in [
-            (blink_l, self.landmarks["leftEye"], self.leye_center, self.leye_width, self.leye_height),
-            (blink_r, self.landmarks["rightEye"], self.reye_center, self.reye_width, self.reye_height),
-        ]:
-            if blink_val > 1e-4:
-                b = min(max(blink_val, 0.0), 1.0)
-                # Biomechanical easing: non-linear accelerating descent, soft contact
-                eased_b = math.sin(b * math.pi / 2.0)
-                
-                px = [pt["x"] for pt in eye_pts]
-                py = [pt["y"] for pt in eye_pts]
-                min_y, max_y = min(py), max(py)
-                cx = e_center[0]
-                
-                # Precise eyelid anatomical margins
-                y_top_margin = min_y + e_h * 0.15   # Upper lash line at center
-                y_bot_margin = max_y - e_h * 0.15   # Lower lash line at center
-                h_aperture = y_bot_margin - y_top_margin
-                y_crease = y_top_margin - e_h * 0.55 # Palpebral fold above eye
-                
-                # Contact line where upper lid lands at current blink b
-                y_contact = y_top_margin + eased_b * h_aperture
-                
-                # Horizontal envelope: smooth parabolic falloff to canthi
-                norm_x = (grid_x - cx) / (e_w * 0.58)
-                w_horiz = torch.clamp(1.0 - norm_x ** 2, 0.0, 1.0) ** 2.0
-                
-                # Continuous C1 hermite eyelid displacement profile
-                # Zone A: Skin fold (y_crease <= y <= y_contact)
-                # Maps skin from [y_crease, y_top_margin] smoothly across [y_crease, y_contact]
-                zone_fold = (grid_y >= y_crease) & (grid_y <= y_contact)
-                stretch_ratio = (y_top_margin - y_crease) / max(y_contact - y_crease, 1e-4)
-                disp_fold = (grid_y - y_crease) * (1.0 - stretch_ratio)
-                
-                # Zone B: Smooth C1 decay below contact line into lower lid (no step discontinuity)
-                decay_len = e_h * 0.35
-                zone_lower = (grid_y > y_contact) & (grid_y <= y_contact + decay_len)
-                rel_lower = (grid_y - y_contact) / max(decay_len, 1e-4)
-                disp_contact = (y_contact - y_crease) * (1.0 - stretch_ratio)
-                disp_lower = disp_contact * 0.5 * (1.0 + torch.cos(math.pi * rel_lower))
-                
-                v_field = torch.zeros_like(grid_y)
-                v_field[zone_fold] = disp_fold[zone_fold]
-                v_field[zone_lower] = disp_lower[zone_lower]
-                
-                b_disp_y = (v_field * w_horiz) / (H / 2.0)
-                disp[0, :, :, 1] += b_disp_y
+        # Note: Blinking is applied via seam-free upper-eyelid unfolding & compositing in render_frame()
+        # so grid_sample never interpolates across a +20px / -4px jump over the sclera.
 
         # =========================================================================
         # 3. REMEDIATED FACIAL EXPRESSIONS (Coordinated Curvature & Volumetric Cheeks)
@@ -278,18 +286,17 @@ class LivingCharacterEngine:
                 u = (grid_x - mx) / half_w
                 v = (grid_y - my) / half_h
                 
-                # Parabolic curvature across mouth vermilion
-                lift_corner = self.face_size * 0.022 * smile_mult * intensity
-                lift_center = lift_corner * 0.12
+                # Subtle, tooth-safe parabolic corner lift (preserves existing lip & tooth geometry)
+                lift_corner = self.face_size * 0.0085 * smile_mult * intensity
+                lift_center = lift_corner * 0.10
                 
                 u_clamped = torch.clamp(torch.abs(u), 0.0, 1.2)
                 lip_lift = lift_center + (lift_corner - lift_center) * (u_clamped ** 2)
                 
-                widen_corner = self.face_size * 0.009 * smile_mult * intensity
+                widen_corner = self.face_size * 0.0035 * smile_mult * intensity
                 lip_widen = widen_corner * torch.clamp(u, -1.2, 1.2)
                 
                 w_v = torch.exp(-0.5 * (v / 1.0) ** 2)
-                # Taper chin engagement: if v > 1.0 (below lower lip), rapidly decay to prevent lower face stretching
                 chin_zone = v > 1.0
                 if chin_zone.any():
                     t_chin = torch.clamp(1.0 - (v[chin_zone] - 1.0) / 0.7, 0.0, 1.0) ** 2
@@ -311,7 +318,7 @@ class LivingCharacterEngine:
                 d2_lch = ((grid_x - lcheek_x) / sig_cheek) ** 2 + ((grid_y - cheek_y) / (sig_cheek * 0.9)) ** 2
                 d2_rch = ((grid_x - rcheek_x) / sig_cheek) ** 2 + ((grid_y - cheek_y) / (sig_cheek * 0.9)) ** 2
                 w_cheeks = torch.exp(-0.8 * d2_lch) + torch.exp(-0.8 * d2_rch)
-                cheek_lift = self.face_size * 0.009 * smile_mult * intensity
+                cheek_lift = self.face_size * 0.0065 * smile_mult * intensity
                 
                 # Subtle Duchenne lower eyelid engagement
                 d2_leye = ((grid_x - self.leye_center[0]) / (self.leye_width * 0.6)) ** 2 + ((grid_y - (self.leye_center[1] + self.leye_height * 0.4)) / (self.leye_height * 0.5)) ** 2
@@ -427,6 +434,88 @@ class LivingCharacterEngine:
             padding_mode="reflection",
             align_corners=True
         )
+
+        # Seam-free upper eyelid descent & compositing (eliminates grid_sample sclera seam)
+        if blink_l > 1e-4 or blink_r > 1e-4:
+            W, H = self.width, self.height
+            ys_px = torch.linspace(0, H - 1, H, device=self.device).unsqueeze(1).expand(H, W)
+            xs_px = torch.linspace(0, W - 1, W, device=self.device).unsqueeze(0).expand(H, W)
+            x_1d = np.linspace(0, W - 1, W, dtype=np.float32)
+
+            for blink_val, eye_pts, e_center, e_h in [
+                (blink_l, self.landmarks["leftEye"], self.leye_center, self.leye_height),
+                (blink_r, self.landmarks["rightEye"], self.reye_center, self.reye_height),
+            ]:
+                if blink_val <= 1e-4:
+                    continue
+                b = min(max(blink_val, 0.0), 1.0)
+                eased_b = math.sin(b * math.pi / 2.0)
+
+                by_x = sorted(eye_pts, key=lambda p: p["x"])
+                p_left, p_right = by_x[0], by_x[-1]
+                x_min_e, x_max_e = p_left["x"], p_right["x"]
+                dx_lr = max(x_max_e - x_min_e, 1e-4)
+                slope_lr = (p_right["y"] - p_left["y"]) / dx_lr
+
+                upper_pts, lower_pts = [p_left], [p_left]
+                for pt in by_x[1:-1]:
+                    y_line = p_left["y"] + slope_lr * (pt["x"] - x_min_e)
+                    (upper_pts if pt["y"] <= y_line else lower_pts).append(pt)
+                upper_pts.append(p_right)
+                lower_pts.append(p_right)
+                upper_pts.sort(key=lambda p: p["x"])
+                lower_pts.sort(key=lambda p: p["x"])
+
+                ux = np.array([p["x"] for p in upper_pts], dtype=np.float32)
+                uy = np.array([p["y"] for p in upper_pts], dtype=np.float32)
+                lx_arr = np.array([p["x"] for p in lower_pts], dtype=np.float32)
+                ly_arr = np.array([p["y"] for p in lower_pts], dtype=np.float32)
+
+                y_u_lin = np.interp(x_1d, ux, uy).astype(np.float32)
+                y_l_lin = np.interp(x_1d, lx_arr, ly_arr).astype(np.float32)
+                if len(ux) >= 3:
+                    y_upper_1d = 0.5 * y_u_lin + 0.5 * np.poly1d(np.polyfit(ux, uy, 2))(x_1d).astype(np.float32)
+                else:
+                    y_upper_1d = y_u_lin
+                if len(lx_arr) >= 3:
+                    y_lower_1d = 0.65 * y_l_lin + 0.35 * np.poly1d(np.polyfit(lx_arr, ly_arr, 2))(x_1d).astype(np.float32)
+                else:
+                    y_lower_1d = y_l_lin
+
+                y_upper_t = torch.from_numpy(y_upper_1d).to(self.device).unsqueeze(0).expand(H, W)
+                y_lower_t = torch.from_numpy(y_lower_1d).to(self.device).unsqueeze(0).expand(H, W)
+
+                # Sample clean upper-eyelid skin above the static lash line, carrying the lash line at the bottom edge
+                y_skin_bot = y_upper_t - max(7.0, e_h * 0.30)
+                y_skin_top = y_skin_bot - max(e_h * 1.1, 20.0)
+                y_lash_src = y_upper_t + 0.5
+                y_target_close = y_lower_t + 6.5
+                y_contact = y_upper_t + eased_b * torch.clamp(y_target_close - y_upper_t, min=0.0)
+
+                # Map [y_skin_bot, y_contact]: top 85% maps to clean skin [y_skin_top, y_skin_bot], bottom 15% carries the lash border [y_skin_bot, y_lash_src]
+                t_u = torch.clamp((ys_px - y_skin_bot) / torch.clamp(y_contact - y_skin_bot, min=1e-4), 0.0, 1.0)
+                src_y_skin = y_skin_top + (t_u / 0.85) * (y_skin_bot - y_skin_top)
+                src_y_lash = y_skin_bot + ((t_u - 0.85) / 0.15) * (y_lash_src - y_skin_bot)
+                src_y = torch.where(t_u <= 0.85, src_y_skin, src_y_lash)
+                src_y = torch.where(ys_px < y_skin_bot, ys_px, src_y)
+                lid_disp_y = (ys_px - src_y) / (H / 2.0)
+
+                lid_grid = self.base_grid.clone()
+                lid_grid[0, :, :, 1] -= lid_disp_y
+                lid_layer = F.grid_sample(warped, lid_grid, mode="bicubic", padding_mode="reflection", align_corners=True)
+
+                # Anti-aliased alpha mask: 1.0 inside [y_skin_bot + 2, y_contact], 0 outside
+                cx = e_center[0]
+                half_w = (x_max_e - x_min_e) * 0.50
+                dx_abs = torch.abs(xs_px - cx)
+                w_x = torch.clamp(1.0 - torch.clamp((dx_abs - half_w * 0.98) / (half_w * 0.22 + 1e-4), 0.0, 1.0), 0.0, 1.0)
+                w_x = w_x * w_x * (3.0 - 2.0 * w_x)
+
+                w_top = torch.clamp((ys_px - y_skin_bot) / 3.0, 0.0, 1.0)
+                w_bot = torch.clamp((y_contact + 1.0 - ys_px) / 2.0, 0.0, 1.0)
+                alpha = (w_x * w_top * w_bot).unsqueeze(0).unsqueeze(0)
+
+                warped = warped * (1.0 - alpha) + lid_layer * alpha
         
         # Convert back to PIL Image
         out_np = warped.squeeze(0).permute(1, 2, 0).clamp(0.0, 1.0).cpu().numpy()
@@ -435,20 +524,18 @@ class LivingCharacterEngine:
 
     def render_interaction_sequence(
         self,
-        duration_sec: float = 6.5,
+        duration_sec: float = 7.0,
         fps: int = 30,
         output_dir: str = None
     ) -> list:
         """
-        Render the mandated coherent 6.5-second living character sequence:
-        - 0.0s - 1.0s: Neutral idle with natural respiration breathing drift (ramping in smoothly from exact neutral)
-        - 1.05s - 1.37s: First natural blink (intermittent, smooth non-linear closure and reopening)
-        - 1.55s - 2.55s: Natural eye glance to the left and smooth return to center with compensatory counter-turn
-        - 2.6s - 3.9s: Warm gentle smile develops across cheeks and mouth with subtle affirmative micro-nod
-        - 3.9s - 5.05s: Radiant smile hold at peak radiance
-        - 4.45s - 4.77s: Second natural blink during the gentle smile hold
-        - 5.05s - 6.2s: Smile naturally softens back to neutral
-        - 6.2s - 6.5s: Settle smoothly back into 100% neutral resting state
+        Render the mandated coherent 7.0-second natural facial sequence:
+        - 0.0s - 1.0s: Natural neutral expression with subtle respiration & eye micro-drift
+        - 1.0s - 2.0s: One relaxed, complete blink (centered at ~1.35s)
+        - 2.0s - 3.0s: Gentle gaze shift toward one side and smooth return
+        - 3.0s - 5.0s: Gradual, natural gentle smile warm-up and hold
+        - 5.0s - 6.0s: Smile relaxes and face returns to neutral
+        - 6.0s - 7.0s: Natural neutral hold settling to bit-for-bit neutral
         """
         if output_dir:
             os.makedirs(output_dir, exist_ok=True)
@@ -463,92 +550,74 @@ class LivingCharacterEngine:
             ramp_in = min(1.0, t / 0.30)
             
             # 1. Natural Respiration & Postural Micro-Drift
-            # Dual-harmonic respiration cycle (period ~3.8s) + subtle postural sway
             phase_breath = 2.0 * math.pi * (t / 3.8)
             phase_sway = 2.0 * math.pi * (t / 5.2)
             
-            # Breathing vertical drift: gentle 2.2px amplitude
-            head_y = 2.2 * math.sin(phase_breath) * ramp_in
-            # Subtle lateral sway: 0.8px amplitude (using sin with phase so at t=0 it is 0)
-            head_x = 0.8 * math.sin(phase_sway) * ramp_in
-            # Natural micro-tilt: 0.35 degrees
-            head_tilt = 0.35 * math.sin(phase_breath * 0.7) * ramp_in
+            head_y = 1.8 * math.sin(phase_breath) * ramp_in
+            head_x = 0.6 * math.sin(phase_sway) * ramp_in
+            head_tilt = 0.25 * math.sin(phase_breath * 0.7) * ramp_in
             
-            # 2. Eye Blinking (Two natural blinks: one early, one during smile hold)
-            blink = 0.0
-            # Blink 1: t in [1.05s, 1.37s] (0.32s duration)
-            if 1.05 <= t <= 1.37:
-                bt = (t - 1.05) / 0.32
-                if bt < 0.38:
-                    blink = math.sin((bt / 0.38) * (math.pi / 2.0))
-                elif bt <= 0.48:
-                    blink = 1.0
-                else:
-                    blink = math.cos(((bt - 0.48) / 0.52) * (math.pi / 2.0))
-                    
-            # Blink 2: Natural mid-smile blink at t in [4.70s, 5.02s] (0.32s duration)
-            elif 4.70 <= t <= 5.02:
-                bt = (t - 4.70) / 0.32
-                if bt < 0.38:
-                    blink = math.sin((bt / 0.38) * (math.pi / 2.0))
-                elif bt <= 0.48:
-                    blink = 1.0
-                else:
-                    blink = math.cos(((bt - 0.48) / 0.52) * (math.pi / 2.0))
-                    
-            # 3. Eye Gaze & Attention Adjustment (Both Left and Right gaze shifts)
+            # Subtle natural eye micro-movement during neutral holds (0.3-1.0s and 6.0-6.8s)
             gaze_x = 0.0
             gaze_y = 0.0
-            # Glance 1: Glance Left at t in [1.45s, 2.35s]
-            if 1.45 <= t <= 2.35:
-                gt = (t - 1.45) / 0.90
+            if 0.30 <= t < 1.0:
+                gaze_x = 0.06 * math.sin(math.pi * (t - 0.30) / 0.70)
+            elif 6.0 <= t < 6.80:
+                gaze_x = 0.05 * math.sin(math.pi * (t - 6.0) / 0.80)
+
+            # 2. Eye Blinking (1.0s - 2.0s: one relaxed, complete blink centered ~1.25-1.57s)
+            blink = 0.0
+            if 1.15 <= t <= 1.50:
+                bt = (t - 1.15) / 0.35
+                if bt < 0.38:
+                    blink = math.sin((bt / 0.38) * (math.pi / 2.0))
+                elif bt <= 0.50:
+                    blink = 1.0
+                else:
+                    blink = math.cos(((bt - 0.50) / 0.50) * (math.pi / 2.0))
+                    
+            # 3. Gentle Gaze Shift (2.0s - 3.0s)
+            if 2.00 <= t <= 3.00:
+                gt = (t - 2.00) / 1.00
                 weight = math.sin(gt * math.pi) ** 2
-                gaze_x = -0.55 * weight
-                gaze_y = -0.08 * weight
-                head_x += -1.2 * weight
-                head_tilt += -0.28 * weight
-            # Glance 2: Glance Right at t in [2.50s, 3.40s]
-            elif 2.50 <= t <= 3.40:
-                gt = (t - 2.50) / 0.90
-                weight = math.sin(gt * math.pi) ** 2
-                gaze_x = 0.50 * weight
-                gaze_y = -0.06 * weight
-                head_x += 1.1 * weight
-                head_tilt += 0.25 * weight
+                gaze_x = -0.32 * weight
+                gaze_y = -0.03 * weight
+                head_x += -0.9 * weight
+                head_tilt += -0.20 * weight
                 
-            # 4. Smile Development, Hold, and Return to Neutral
+            # 4. Smile Development (3.0s - 5.0s) and Relaxation to Neutral (5.0s - 6.0s)
             expr = "neutral"
             expr_intensity = 0.0
-            # Smile active in [3.60s, 6.20s]
-            if 3.60 <= t <= 6.20:
+            if 3.00 <= t <= 6.00:
                 expr = "gentle_smile"
-                st = (t - 3.60) / 2.60
-                if st < 0.31:
-                    # Warm-up (3.60s -> 4.40s: 0.80s)
-                    progress = st / 0.31
-                    eased = 3.0 * (progress ** 2) - 2.0 * (progress ** 3)
+                if t < 4.00:
+                    # Gradual warm-up (3.0s -> 4.0s)
+                    p = (t - 3.00) / 1.00
+                    eased = 3.0 * (p ** 2) - 2.0 * (p ** 3)
                     expr_intensity = eased * 0.95
-                    head_y += 1.6 * eased
-                    head_tilt += 0.45 * eased
-                elif st <= 0.65:
-                    # Radiant smile hold (4.40s -> 5.30s: 0.90s)
+                    head_y += 1.2 * eased
+                    head_tilt += 0.30 * eased
+                elif t <= 5.00:
+                    # Gentle smile hold (4.0s -> 5.0s)
                     expr_intensity = 0.95
-                    head_y += 1.6
-                    head_tilt += 0.45
+                    head_y += 1.2
+                    head_tilt += 0.30
                 else:
-                    # Smooth softening back to neutral (5.30s -> 6.20s: 0.90s)
-                    progress = (st - 0.65) / 0.35
-                    eased = math.cos(progress * (math.pi / 2.0)) ** 2
+                    # Smooth relaxation back to neutral (5.0s -> 6.0s)
+                    p = (t - 5.00) / 1.00
+                    eased = math.cos(p * (math.pi / 2.0)) ** 2
                     expr_intensity = eased * 0.95
-                    head_y += 1.6 * eased
-                    head_tilt += 0.45 * eased
+                    head_y += 1.2 * eased
+                    head_tilt += 0.30 * eased
                     
-            # At t > 6.2s: settling smoothly into pristine neutral
-            if t >= 6.35:
-                decay = max(0.0, 1.0 - (t - 6.35) / 0.15)
+            # 5. Final Neutral Hold (6.0s - 7.0s): settle to exact bit-for-bit neutral
+            if t >= 6.80:
+                decay = max(0.0, 1.0 - (t - 6.80) / 0.15)
                 head_y *= decay
                 head_x *= decay
                 head_tilt *= decay
+            if f == total_frames - 1:
+                head_x = head_y = head_tilt = gaze_x = gaze_y = blink = expr_intensity = 0.0
 
             frame_img = self.render_frame(
                 blink_l=blink,

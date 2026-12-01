@@ -1,0 +1,40 @@
+{
+  "sprintId": "AURAVO-PRODUCT-SPRINT-6.1.4",
+  "reportType": "Neutral Photorealistic Portrait & Facial Animation Source Qualification",
+  "status": "PORTRAIT_ACCEPTED_ANIMATION_QUALITY_NOT_ACHIEVED",
+  "timestamp": "2026-12-01T12:08:00+05:30",
+  "baselineHead": "d384ae3751308b48ba732cd9aea73e03a2d25878",
+  "zeroCostConstraint": {
+    "monetaryCostUSD": 0.0,
+    "newDownloads": false,
+    "newPackages": false,
+    "localSdlxAvailable": false,
+    "notes": "No diffusers/SDXL weights cached locally; Stage B generation skipped without violating no-download rule. Evaluated 7 existing local SDXL candidates."
+  },
+  "qualifiedPortrait": {
+    "path": "docs/sprint6_1_4_evidence/candidates/candidate_2_seed505.png",
+    "resolution": "1024x1024",
+    "license": "CreativeML Open RAIL++-M",
+    "rubricScore": 91,
+    "criticalDefects": 0,
+    "appleVisionDetected": true,
+    "boundingBox": [170.40, 194.03, 693.82, 693.82]
+  },
+  "blinkExperiment": {
+    "engine": "server/scripts/generate_facial_motion.py (LivingCharacterEngine, CPU bicubic torch.nn.functional.grid_sample)",
+    "passed": false,
+    "failureReasons": [
+      "Upper-eyelid texture sampling (y_skin_top = y_skin_bot - max(e_h * 1.1, 20.0)) reaches into the dark eyebrow on large-face portraits (e_h ~45px), stretching dark eyebrow hairs across the closed eyelid.",
+      "Visible hard contour seam along y_skin_bot at half-closed and fully-closed frames.",
+      "Pale lower inner-rim artifact visible at full closure (blink=1.0)."
+    ],
+    "evidenceFiles": {
+      "eyeCloseupStrip": "docs/sprint6_1_4_evidence/blink_candidate2_seed505_eye_closeup_strip.png",
+      "openFrame": "docs/sprint6_1_4_evidence/blink_candidate2_seed505_01_open.png",
+      "closingFrame": "docs/sprint6_1_4_evidence/blink_candidate2_seed505_02_closing.png",
+      "closedFrame": "docs/sprint6_1_4_evidence/blink_candidate2_seed505_03_closed.png",
+      "reopenFrame": "docs/sprint6_1_4_evidence/blink_candidate2_seed505_04_reopen.png",
+      "videoMp4": "docs/sprint6_1_4_evidence/blink_candidate2_seed505.mp4"
+    }
+  }
+}

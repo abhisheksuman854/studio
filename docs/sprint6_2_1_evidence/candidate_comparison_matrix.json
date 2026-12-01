@@ -1,0 +1,29 @@
+{
+  "sprintId": "AURAVO-PRODUCT-SPRINT-6.2.1",
+  "finalStatus": "NO_VIABLE_LOCAL_CANDIDATE",
+  "decisionOutcome": "Outcome C — No viable local candidate",
+  "candidates": {
+    "LivePortrait": {
+      "repository": "https://github.com/KwaiVGI/LivePortrait",
+      "codeLicence": "MIT (FREE_OPEN_SOURCE_LOCAL)",
+      "coreWeightsLicence": "MIT (FREE_OPEN_SOURCE_LOCAL)",
+      "dependencyWeightsLicence": "InsightFace buffalo_l non-commercial research only (LICENCE_RESTRICTED)",
+      "commercialUseStatus": "LICENCE_BLOCKED unless InsightFace buffalo_l is replaced with permissive detector/aligner",
+      "localExecution": "DEPENDENCY_BLOCKED (no local code, weights, or cv2/onnxruntime/insightface/scipy/skimage)",
+      "appleMpsSupport": "Supported via PyTorch MPS with PYTORCH_ENABLE_MPS_FALLBACK=1 and flag_force_cpu fallback",
+      "memoryRequirement": "~9-11 GB active unified memory (16 GB minimum, 32 GB recommended) -> HARDWARE_INCOMPATIBLE with actual 8 GB M1 (already using 3.11 GB swap)",
+      "blinkAndExpression": "High-quality implicit-keypoint warping + SPADE generator + stitching/retargeting, but requires driving video/template"
+    },
+    "SadTalker": {
+      "repository": "https://github.com/OpenTalker/SadTalker",
+      "codeLicence": "Apache-2.0 (FREE_OPEN_SOURCE_LOCAL)",
+      "coreWeightsLicence": "Apache-2.0 repo transition; inherited training data provenance caveats (COST_OR_LICENCE_UNVERIFIED)",
+      "dependencyWeightsLicence": "BFM_model_front.mat (Basel Face Model) strictly non-commercial without Unitectra commercial licence (LICENCE_RESTRICTED); GFPGAN is Apache-2.0",
+      "commercialUseStatus": "LICENCE_BLOCKED (BFM 3DMM non-commercial restriction)",
+      "localExecution": "DEPENDENCY_BLOCKED (no local code, weights, or cv2/scipy/skimage/facexlib/gfpgan)",
+      "appleMpsSupport": "No native MPS path (Conv3D unsupported/crashes on MPS; forces slow CPU fallback)",
+      "memoryRequirement": "8 GB bare minimum at 256px (heavy swap, minutes to ~1h per clip on CPU); 16 GB+ recommended; 0.91 GB - 2.52 GB disk checkpoints vs 2.1 GiB free disk",
+      "blinkAndExpression": "Audio-driven lip/pose/expression (ExpNet + PoseVAE); blinks are periodic/stochastic priors, unsuitable for silent text-selected facial behaviors"
+    }
+  }
+}

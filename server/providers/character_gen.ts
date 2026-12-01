@@ -1,9 +1,12 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { DB } from '../db.js';
 import { Resvg } from '@resvg/resvg-js';
+import { resolvePythonRuntime } from '../runtime/python_runtime.js';
+import { withResourceAdmission, WORKLOAD_PROFILES, ResourceAdmissionError } from '../runtime/resource_admission.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -123,12 +126,13 @@ async function executeLocalSDXL(params: {
   height?: number;
   steps?: number;
 }): Promise<{ ok: boolean; metadata?: any; error?: string }> {
-  const pythonBin = process.env.AURAVO_PYTHON_BIN || '/Users/abhisheksuman/.local/share/auravo/venvs/phase2a/bin/python';
   const scriptPath = path.resolve('./server/scripts/generate_sdxl_character.py');
-  const cacheDir = process.env.AURAVO_MODEL_CACHE || '/Users/abhisheksuman/.local/share/auravo/models/phase2b/cache';
+  const cacheDir = process.env.AURAVO_MODEL_CACHE || path.join(os.homedir(), '.local', 'share', 'auravo', 'models', 'phase2b', 'cache');
+  const pyRes = await resolvePythonRuntime({ requiredModules: ['torch', 'diffusers', 'PIL'], probeGpu: true });
+  const pythonBin = pyRes.executablePath;
 
-  if (!fs.existsSync(pythonBin) || !fs.existsSync(scriptPath)) {
-    return { ok: false, error: 'Local Python SDXL virtualenv or generator script not found on disk.' };
+  if (!pyRes.available || !pythonBin || !fs.existsSync(scriptPath)) {
+    return { ok: false, error: pyRes.diagnosticReason || 'Local Python SDXL runtime or generator script not available.' };
   }
 
   try {
@@ -198,9 +202,30 @@ function generateTestMockImage(targetFilePath: string, name: string): void {
 
 export class CharacterGeneratorProvider {
   private db: DB;
+  private coordinator?: any;
 
-  constructor(db: DB) {
+  constructor(db: DB, coordinator?: any) {
     this.db = db;
+    this.coordinator = coordinator;
+  }
+
+  private async runLocalSdxlWithAdmission(params: {
+    prompt: string;
+    negativePrompt: string;
+    outputPath: string;
+    seed: number;
+    width?: number;
+    height?: number;
+    steps?: number;
+    ownerId: string;
+  }) {
+    return withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.SDXL,
+      params.ownerId,
+      () => executeLocalSDXL(params),
+      { enforceHeadroom: true },
+    );
   }
 
   public extractIdentityTokens(appearance: string, costume: string): string[] {
@@ -238,7 +263,7 @@ export class CharacterGeneratorProvider {
     let pixelStats: Record<string, any> = {};
 
     if (!isTestMode) {
-      const result = await executeLocalSDXL({
+      const result = await this.runLocalSdxlWithAdmission({
         prompt: visualPrompt,
         negativePrompt,
         outputPath: targetFilePath,
@@ -246,6 +271,7 @@ export class CharacterGeneratorProvider {
         width: 1024,
         height: 1024,
         steps: 4,
+        ownerId: `char_preview_${previewTimestamp}`,
       });
 
       if (!result.ok) {
@@ -334,16 +360,26 @@ export class CharacterGeneratorProvider {
 
     if (!generatedSuccessfully) {
       if (!isTestMode) {
-        // Attempt local SDXL generation
-        const result = await executeLocalSDXL({
-          prompt: visualPrompt,
-          negativePrompt,
-          outputPath: targetFilePath,
-          seed,
-          width: 1024,
-          height: 1024,
-          steps: 4,
-        });
+        // Attempt local SDXL generation with unified admission; fall back cleanly on admission/model failure
+        let result: { ok: boolean; metadata?: any; error?: string } = { ok: false, error: 'SDXL unavailable' };
+        try {
+          result = await this.runLocalSdxlWithAdmission({
+            prompt: visualPrompt,
+            negativePrompt,
+            outputPath: targetFilePath,
+            seed,
+            width: 1024,
+            height: 1024,
+            steps: 4,
+            ownerId: `char_persist_${options.ownerId}_${charTimestamp}`,
+          });
+        } catch (err: any) {
+          if (err instanceof ResourceAdmissionError) {
+            result = { ok: false, error: `${err.code}: ${err.message}` };
+          } else {
+            throw err;
+          }
+        }
 
         if (result.ok) {
           generatedSuccessfully = true;

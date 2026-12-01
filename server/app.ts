@@ -11,6 +11,7 @@ import { createJobsRouter } from './jobs.js';
 import { createExperimentsRouter } from './experiments.js';
 import { createMotionStudioRouter } from './motion_studio.js';
 import { createVideoStudioRouter } from './video_studio.js';
+import { CapabilityService } from './runtime/capability_service.js';
 
 const hash = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 const hashPw = (pw: string) => { const s = crypto.randomBytes(16).toString('hex'); return s + ':' + crypto.scryptSync(pw, s, 64).toString('hex'); };
@@ -18,7 +19,8 @@ const checkPw = (pw: string, st: string) => { const [s, h] = st.split(':'); retu
 const cred = z.object({ email: z.string().email(), password: z.string().min(8) });
 const str = z.string().max(2000).optional(), num = z.number().int().min(0).max(120).optional(), list = z.array(z.string().max(200)).max(50).default([]);
 
-export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: string; providers?: { llm?: any; ragEngine?: any; coordinator?: any } } = {}) {
+export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: string; providers?: { llm?: any; ragEngine?: any; coordinator?: any; capabilityService?: CapabilityService } } = {}) {
+  const capabilityService = opts.providers?.capabilityService ?? new CapabilityService();
   const app = express();
   app.use(express.json({ limit: '100mb' }));
   // CSRF: mutations must be JSON (cross-site forms can't send it without CORS preflight) + SameSite=Lax cookie.
@@ -55,6 +57,15 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
   app.post('/api/auth/logout', (req, res) => { const t = /sid=([a-f0-9]+)/.exec(req.headers.cookie ?? '')?.[1]; if (t) db.prepare('DELETE FROM sessions WHERE tokenHash=?').run(hash(t)); res.json({ ok: true }); });
   app.get('/api/auth/me', auth, (req, res) => res.json(db.prepare('SELECT id,email FROM users WHERE id=?').get(uid(req))));
   app.get('/api/health', (_q, res) => execFile('ffmpeg', ['-version'], (err, out) => res.json({ ok: true, ffmpeg: err ? null : out.split('\n')[0] })));
+  app.get('/api/capabilities', async (req, res) => {
+    try {
+      const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const capabilities = await capabilityService.getCapabilities(refresh);
+      res.json(capabilities);
+    } catch {
+      res.status(503).json({ error: 'CAPABILITY_PROBE_FAILED', message: 'Runtime capability probe failed.' });
+    }
+  });
 
   // Secure, authenticated media asset serving with tenant isolation & directory traversal prevention
   const handleSecureMediaAsset = (req: Request, res: Response) => {

@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { DB } from '../db.js';
+import { resolvePythonRuntime } from '../runtime/python_runtime.js';
+import { withResourceAdmission, WORKLOAD_PROFILES } from '../runtime/resource_admission.js';
 import {
   ASPECT_RATIO_PRESETS,
   CANVAS_STYLES,
@@ -245,12 +247,6 @@ export interface KineticTimelineComposeOptions {
   narrationText?: string;
   narrationVoice?: string;
   outputVideoPath?: string;
-}
-
-function getPythonPath(): string {
-  const venvPython = path.resolve(process.env.HOME || '', '.local/share/auravo/venvs/phase2a/bin/python');
-  if (fs.existsSync(venvPython)) return venvPython;
-  return 'python3';
 }
 
 function getFfmpegPath(): string {
@@ -563,7 +559,32 @@ export class KineticPortraitureProvider {
     targetW: number,
     targetH: number,
     canvasStyle: CanvasStyleType = 'stage_matte',
-    outputClipPath?: string
+    outputClipPath?: string,
+    opts?: { signal?: AbortSignal }
+  ) {
+    return this.renderSingleSceneImpl(
+      scene,
+      imageDiskPath,
+      characterName,
+      targetW,
+      targetH,
+      canvasStyle,
+      outputClipPath,
+      false,
+      opts?.signal,
+    );
+  }
+
+  private async renderSingleSceneImpl(
+    scene: KineticSceneConfig,
+    imageDiskPath: string,
+    characterName: string,
+    targetW: number,
+    targetH: number,
+    canvasStyle: CanvasStyleType = 'stage_matte',
+    outputClipPath?: string,
+    skipAdmission = false,
+    signal?: AbortSignal
   ): Promise<{
     clipPath: string;
     clipUrl: string;
@@ -575,6 +596,7 @@ export class KineticPortraitureProvider {
     fileSizeBytes: number;
     probe: VideoProbeMetadata;
   }> {
+    const runRender = async () => {
     const videosDir = path.resolve('./data/storage/videos');
     fs.mkdirSync(videosDir, { recursive: true });
 
@@ -591,7 +613,8 @@ export class KineticPortraitureProvider {
 
     if (hasTitle || hasSubtitle || characterName) {
       tempOverlayPath = path.join(videosDir, `ovr_${scene.id}_${timestamp}.png`);
-      const pythonBin = getPythonPath();
+      const pyRes = await resolvePythonRuntime({ requiredModules: ['PIL'] });
+      const pythonBin = pyRes.executablePath || 'python3';
       const overlayScript = path.resolve('./server/scripts/generate_video_overlay.py');
 
       const overlayArgs = [
@@ -707,6 +730,18 @@ export class KineticPortraitureProvider {
       fileSizeBytes: probe.fileSizeBytes,
       probe,
     };
+    };
+
+    if (skipAdmission) {
+      return runRender();
+    }
+    return withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.KINETIC_VIDEO,
+      `kinetic_scene_${scene.id || 'preview'}_${Date.now()}`,
+      runRender,
+      { enforceHeadroom: true, signal },
+    );
   }
 
   /**
@@ -762,18 +797,25 @@ export class KineticPortraitureProvider {
 
     const tempClips: string[] = [];
 
+    return withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.KINETIC_VIDEO,
+      `kinetic_${options.characterId}_${timestamp}`,
+      async () => {
     try {
       // 5. Render Each Individual Scene Clip
       for (let i = 0; i < activeScenes.length; i++) {
         const sc = activeScenes[i];
         const sceneImage = sc.characterImageOverride ? resolveDiskPath(sc.characterImageOverride) : imageDiskPath;
-        const sceneRes = await this.renderSingleScene(
+        const sceneRes = await this.renderSingleSceneImpl(
           sc,
           sceneImage,
           character.name,
           targetW,
           targetH,
-          sc.canvasStyle || options.canvasStyle || 'stage_matte'
+          sc.canvasStyle || options.canvasStyle || 'stage_matte',
+          undefined,
+          true
         );
         tempClips.push(sceneRes.clipPath);
       }
@@ -924,5 +966,8 @@ export class KineticPortraitureProvider {
         }
       }
     }
+      },
+      { enforceHeadroom: true },
+    );
   }
 }

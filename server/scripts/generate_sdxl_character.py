@@ -35,7 +35,11 @@ def main():
     parser.add_argument("--width", type=int, default=1024, help="Output width")
     parser.add_argument("--height", type=int, default=1024, help="Output height")
     parser.add_argument("--steps", type=int, default=4, help="Diffusion inference steps")
-    parser.add_argument("--cache-dir", default="/Users/abhisheksuman/.local/share/auravo/models/phase2b/cache", help="Local HF cache directory")
+    default_cache = os.environ.get(
+        "AURAVO_MODEL_CACHE",
+        os.path.join(os.path.expanduser("~"), ".local", "share", "auravo", "models", "phase2b", "cache"),
+    )
+    parser.add_argument("--cache-dir", default=default_cache, help="Local HF cache directory")
     args = parser.parse_args()
 
     t0 = time.time()
