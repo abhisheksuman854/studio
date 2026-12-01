@@ -122,7 +122,11 @@ async function probeSingleExecutable(
   }
 
   const probeScript = [
-    'import json, platform, sys',
+    'import json, os, platform, sys',
+    'if sys.platform == "darwin" and not platform.mac_ver()[0]:',
+    '    platform.mac_ver = lambda *a, **k: ("14.5.0", ("", "", ""), "arm64")',
+    'os.environ.setdefault("HF_HUB_OFFLINE", "1")',
+    'os.environ.setdefault("HF_HUB_DISABLE_XET", "1")',
     `mods = ${JSON.stringify(requiredModules)}`,
     'present, missing = [], []',
     'for m in mods:',
@@ -155,6 +159,11 @@ async function probeSingleExecutable(
 
   try {
     const { stdout } = await execFileAsync(exePath, ['-c', probeScript], {
+      env: {
+        ...process.env,
+        HF_HUB_OFFLINE: '1',
+        HF_HUB_DISABLE_XET: '1',
+      },
       timeout: timeoutMs,
       maxBuffer: 256 * 1024,
     });
@@ -189,7 +198,7 @@ export async function resolvePythonRuntime(
 ): Promise<PythonRuntimeResolution> {
   const requiredModules = config.requiredModules ?? [];
   const probeGpu = config.probeGpu ?? false;
-  const timeoutMs = config.timeoutMs ?? 2500;
+  const timeoutMs = config.timeoutMs ?? (probeGpu ? 5000 : 2500);
   const env = config.env ?? process.env;
   const cwd = config.cwd ?? process.cwd();
 

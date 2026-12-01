@@ -1,23 +1,20 @@
-import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { DB } from '../db.js';
 import { resolvePythonRuntime } from '../runtime/python_runtime.js';
-import { withResourceAdmission, WORKLOAD_PROFILES } from '../runtime/resource_admission.js';
+import { withResourceAdmission, WORKLOAD_PROFILES, runManagedChildProcess } from '../runtime/resource_admission.js';
 import {
   ASPECT_RATIO_PRESETS,
   CANVAS_STYLES,
   type AspectRatioType,
   type CanvasStyleType,
   computeFileSha256,
+  getFfmpegPath,
   validateComposedVideo,
   type ComposedVideoResult,
   type VideoProbeMetadata,
 } from './video_studio.js';
-
-const execFileAsync = promisify(execFile);
 
 export type CameraPresetType =
   | 'push_in'
@@ -247,10 +244,7 @@ export interface KineticTimelineComposeOptions {
   narrationText?: string;
   narrationVoice?: string;
   outputVideoPath?: string;
-}
-
-function getFfmpegPath(): string {
-  return 'ffmpeg';
+  signal?: AbortSignal;
 }
 
 export function resolveDiskPath(urlOrPath: string): string {
@@ -633,8 +627,11 @@ export class KineticPortraitureProvider {
       if (scene.boxStyle) overlayArgs.push('--box-style', scene.boxStyle);
 
       try {
-        await execFileAsync(pythonBin, overlayArgs, { maxBuffer: 10 * 1024 * 1024 });
-      } catch (err) {
+        await runManagedChildProcess(pythonBin, overlayArgs, { timeoutMs: 30_000, signal });
+      } catch (err: any) {
+        if (err?.code === 'JOB_CANCELLED' || err?.code === 'JOB_TIMEOUT' || err?.code === 'TERMINATION_UNCONFIRMED') {
+          throw err;
+        }
         console.warn(`[Kinetic] Overlay generation warning for scene ${scene.id}:`, err);
         tempOverlayPath = null;
       }
@@ -704,7 +701,7 @@ export class KineticPortraitureProvider {
     );
 
     try {
-      await execFileAsync(ffmpegBin, ffmpegArgs, { maxBuffer: 20 * 1024 * 1024 });
+      await runManagedChildProcess(ffmpegBin, ['-nostdin', ...ffmpegArgs], { timeoutMs: 90_000, signal });
     } finally {
       if (tempOverlayPath && fs.existsSync(tempOverlayPath)) {
         try { fs.unlinkSync(tempOverlayPath); } catch (_) {}
@@ -770,13 +767,12 @@ export class KineticPortraitureProvider {
       throw new Error(`CHARACTER_IMAGE_NOT_FOUND: Reference image for character "${character.name}" was not found on disk: ${imageDiskPath}`);
     }
 
-    // 3. Ensure at least three scenes
+    // 3. Support 1..5 user scenes (fall back to default 3 scenes only when empty)
     let scenes = options.scenes;
-    if (!scenes || scenes.length < 3) {
+    if (!scenes || scenes.length === 0) {
       scenes = this.getDefaultThreeScenes(character.name);
     }
-    // Take exactly three scenes for the core MVP timeline
-    const activeScenes = scenes.slice(0, 3);
+    const activeScenes = scenes.slice(0, 5);
 
     // 4. Output Paths
     const videosDir = path.resolve('./data/storage/videos');
@@ -815,14 +811,15 @@ export class KineticPortraitureProvider {
           targetH,
           sc.canvasStyle || options.canvasStyle || 'stage_matte',
           undefined,
-          true
+          true,
+          options.signal
         );
         tempClips.push(sceneRes.clipPath);
       }
 
-      // 6. Concatenate Scenes with Transitions via FFmpeg xfade
+      // 6. Concatenate Scenes (1..5) with Transitions via FFmpeg xfade / concat
       const ffmpegBin = getFfmpegPath();
-      const concatArgs: string[] = ['-y'];
+      const concatArgs: string[] = ['-nostdin', '-y'];
 
       for (const clip of tempClips) {
         concatArgs.push('-i', clip);
@@ -849,32 +846,38 @@ export class KineticPortraitureProvider {
         concatArgs.push('-stream_loop', '-1', '-i', bgmPath);
       }
 
-      // Build transition graph
-      // Duration of scenes: d0, d1, d2
-      const d0 = activeScenes[0].durationSec;
-      const d1 = activeScenes[1].durationSec;
-      const d2 = activeScenes[2].durationSec;
-      const trans0 = activeScenes[0].transition || 'crossfade';
-      const trans1 = activeScenes[1].transition || 'crossfade';
-      const tDur0 = trans0 === 'cut' ? 0.0 : Math.min(0.5, d0 * 0.3);
-      const tDur1 = trans1 === 'cut' ? 0.0 : Math.min(0.5, d1 * 0.3);
+      // Build dynamic N-scene transition graph (supports 1..5 scenes accurately)
+      const filterParts: string[] = [];
+      let totalExpectedDuration = activeScenes[0].durationSec;
 
-      const offset0 = Math.max(0.5, d0 - tDur0);
-      const offset1 = Math.max(offset0 + 0.5, offset0 + d1 - tDur1);
-
-      const xfadeName0 = trans0 === 'fade_black' ? 'fadeblack' : trans0 === 'wipe_left' ? 'wipeleft' : 'fade';
-      const xfadeName1 = trans1 === 'fade_black' ? 'fadeblack' : trans1 === 'wipe_left' ? 'wipeleft' : 'fade';
-
-      let filterComplex = '';
-      if (trans0 === 'cut' && trans1 === 'cut') {
-        filterComplex = `[0:v][1:v][2:v]concat=n=3:v=1:a=0[vout]`;
-      } else if (trans0 === 'cut') {
-        filterComplex = `[0:v][1:v]concat=n=2:v=1:a=0[v01];[v01][2:v]xfade=transition=${xfadeName1}:duration=${tDur1}:offset=${offset1}[vout]`;
+      if (activeScenes.length === 1) {
+        filterParts.push(`[0:v]null[vout]`);
       } else {
-        filterComplex = `[0:v][1:v]xfade=transition=${xfadeName0}:duration=${tDur0}:offset=${offset0}[v01];[v01][2:v]xfade=transition=${xfadeName1}:duration=${tDur1}:offset=${offset1}[vout]`;
+        let prevLabel = '[0:v]';
+        let cumDuration = activeScenes[0].durationSec;
+        for (let i = 0; i < activeScenes.length - 1; i++) {
+          const dCurr = activeScenes[i].durationSec;
+          const dNext = activeScenes[i + 1].durationSec;
+          const trans = activeScenes[i].transition || 'crossfade';
+          const isLastStep = i === activeScenes.length - 2;
+          const outLabel = isLastStep ? '[vout]' : `[v_step_${i}]`;
+
+          if (trans === 'cut') {
+            filterParts.push(`${prevLabel}[${i + 1}:v]concat=n=2:v=1:a=0${outLabel}`);
+            cumDuration += dNext;
+          } else {
+            const tDur = Math.min(0.5, dCurr * 0.3, dNext * 0.3);
+            const offset = Math.max(0.5, cumDuration - tDur);
+            const xfadeName = trans === 'fade_black' ? 'fadeblack' : trans === 'wipe_left' ? 'wipeleft' : 'fade';
+            filterParts.push(`${prevLabel}[${i + 1}:v]xfade=transition=${xfadeName}:duration=${tDur}:offset=${offset}${outLabel}`);
+            cumDuration = offset + dNext;
+          }
+          prevLabel = outLabel;
+        }
+        totalExpectedDuration = cumDuration;
       }
 
-      const totalExpectedDuration = offset1 + d2;
+      const filterComplex = filterParts.join(';');
 
       concatArgs.push('-filter_complex', filterComplex, '-map', '[vout]');
 
@@ -897,27 +900,27 @@ export class KineticPortraitureProvider {
         outputPath
       );
 
-      await execFileAsync(ffmpegBin, concatArgs, { maxBuffer: 50 * 1024 * 1024 });
+      await runManagedChildProcess(ffmpegBin, concatArgs, { timeoutMs: 120_000, signal: options.signal });
 
       // 7. Generate Thumbnail & Contact Sheet
       try {
-        await execFileAsync(ffmpegBin, [
-          '-y', '-ss', '00:00:01.000',
+        await runManagedChildProcess(ffmpegBin, [
+          '-nostdin', '-y', '-ss', '00:00:01.000',
           '-i', outputPath,
           '-vframes', '1',
           '-q:v', '2',
           thumbPath,
-        ]);
+        ], { timeoutMs: 30_000, signal: options.signal });
       } catch (_) {}
 
       try {
-        await execFileAsync(ffmpegBin, [
-          '-y',
+        await runManagedChildProcess(ffmpegBin, [
+          '-nostdin', '-y',
           '-i', outputPath,
           '-vf', 'fps=1,scale=320:-1,tile=4x2',
           '-vframes', '1',
           contactSheetPath,
-        ]);
+        ], { timeoutMs: 30_000, signal: options.signal });
       } catch (_) {}
 
       // 8. Probe & Validate Output Video
@@ -967,7 +970,7 @@ export class KineticPortraitureProvider {
       }
     }
       },
-      { enforceHeadroom: true },
+      { enforceHeadroom: true, signal: options.signal },
     );
   }
 }

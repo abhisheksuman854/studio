@@ -47,14 +47,17 @@ const triggerDownload = async (url: string, preferredFilename?: string) => {
 // ==========================================
 // 0. Runtime Capabilities Panel (Sprint 6.2.3)
 // ==========================================
-const CAPABILITY_BADGE_STYLE: Record<string, { bg: string; border: string; text: string; label: string }> = {
+export const CAPABILITY_BADGE_STYLE: Record<string, { bg: string; border: string; text: string; label: string }> = {
   AVAILABLE: { bg: 'rgba(22, 163, 74, 0.16)', border: 'rgba(74, 222, 128, 0.45)', text: '#4ade80', label: 'Available' },
   AVAILABLE_WITH_LIMITATIONS: { bg: 'rgba(245, 158, 11, 0.16)', border: 'rgba(251, 191, 36, 0.45)', text: '#fbbf24', label: 'Limited' },
+  FALLBACK_AVAILABLE: { bg: 'rgba(56, 189, 248, 0.16)', border: 'rgba(56, 189, 248, 0.45)', text: '#38bdf8', label: 'Safe Fallback' },
   UNAVAILABLE_HARDWARE: { bg: 'rgba(239, 68, 68, 0.15)', border: 'rgba(248, 113, 113, 0.4)', text: '#f87171', label: 'Hardware Required' },
   UNAVAILABLE_DEPENDENCY: { bg: 'rgba(239, 68, 68, 0.15)', border: 'rgba(248, 113, 113, 0.4)', text: '#f87171', label: 'Missing Runtime' },
   UNAVAILABLE_MODEL: { bg: 'rgba(148, 163, 184, 0.16)', border: 'rgba(148, 163, 184, 0.4)', text: '#cbd5e1', label: 'Model Missing' },
-  UNAVAILABLE_LICENCE: { bg: 'rgba(239, 68, 68, 0.15)', border: 'rgba(248, 113, 113, 0.4)', text: '#f87171', label: 'Licence Restricted' },
+  UNAVAILABLE_PROVENANCE: { bg: 'rgba(245, 158, 11, 0.16)', border: 'rgba(251, 191, 36, 0.45)', text: '#fbbf24', label: 'Provenance Unverified' },
+  UNAVAILABLE_LICENCE: { bg: 'rgba(239, 68, 68, 0.15)', border: 'rgba(248, 113, 113, 0.4)', text: '#f87171', label: 'Licence Review Needed' },
   UNAVAILABLE_RESOURCE: { bg: 'rgba(245, 158, 11, 0.16)', border: 'rgba(251, 191, 36, 0.45)', text: '#fbbf24', label: 'Resource Busy' },
+  UNAVAILABLE_RESOURCE_HEADROOM: { bg: 'rgba(245, 158, 11, 0.16)', border: 'rgba(251, 191, 36, 0.45)', text: '#fbbf24', label: 'Memory Headroom Low' },
   NOT_IMPLEMENTED: { bg: 'rgba(100, 116, 139, 0.18)', border: 'rgba(148, 163, 184, 0.35)', text: '#94a3b8', label: 'Not Implemented' },
 };
 
@@ -71,6 +74,7 @@ export function getFeatureGate(caps: any | null, featureKey: string): {
   normalizedState: NormalizedFeatureState;
   reason: string | null;
   limitations: string[];
+  gates?: Record<string, any> | null;
 } {
   // Fail-closed for expensive optional features when capability data is missing/malformed
   if (!caps || typeof caps !== 'object' || !caps.features || typeof caps.features !== 'object') {
@@ -81,6 +85,7 @@ export function getFeatureGate(caps: any | null, featureKey: string): {
         normalizedState: 'FALLBACK_AVAILABLE',
         reason: 'Capability probe unavailable; core library/vector fallback remains active.',
         limitations: [],
+        gates: null,
       };
     }
     return {
@@ -89,6 +94,7 @@ export function getFeatureGate(caps: any | null, featureKey: string): {
       normalizedState: 'UNKNOWN',
       reason: 'Capability status unknown; feature disabled until runtime verification succeeds.',
       limitations: [],
+      gates: null,
     };
   }
   const feat = caps.features[featureKey];
@@ -100,6 +106,7 @@ export function getFeatureGate(caps: any | null, featureKey: string): {
         normalizedState: 'FALLBACK_AVAILABLE',
         reason: null,
         limitations: [],
+        gates: null,
       };
     }
     return {
@@ -108,12 +115,18 @@ export function getFeatureGate(caps: any | null, featureKey: string): {
       normalizedState: 'UNKNOWN',
       reason: 'Feature capability status missing; disabled fail-closed.',
       limitations: [],
+      gates: null,
     };
   }
-  const allowed = feat.status === 'AVAILABLE' || feat.status === 'AVAILABLE_WITH_LIMITATIONS';
+  const allowed =
+    feat.status === 'AVAILABLE' ||
+    feat.status === 'AVAILABLE_WITH_LIMITATIONS' ||
+    feat.status === 'FALLBACK_AVAILABLE';
   const isExperimental = featureKey === 'facialAnimation' && allowed;
   const normalizedState: NormalizedFeatureState = !allowed
     ? 'UNAVAILABLE'
+    : feat.status === 'FALLBACK_AVAILABLE'
+    ? 'FALLBACK_AVAILABLE'
     : isExperimental
     ? 'EXPERIMENTAL'
     : 'AVAILABLE';
@@ -123,6 +136,7 @@ export function getFeatureGate(caps: any | null, featureKey: string): {
     normalizedState,
     reason: feat.reason || null,
     limitations: Array.isArray(feat.limitations) ? feat.limitations : [],
+    gates: feat.gates && typeof feat.gates === 'object' ? feat.gates : null,
   };
 }
 
@@ -195,7 +209,11 @@ export function RuntimeCapabilitiesCard() {
           <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>Machine Runtime Capabilities</div>
           <div style={{ fontSize: 11, color: '#94a3b8' }}>
             {caps?.host
-              ? `${caps.host.os} (${caps.host.arch}) · ${Math.round((caps.host.totalRamBytes || 0) / (1024 * 1024 * 1024))} GB RAM · GPU: ${(caps.host.gpuBackends || ['cpu']).join(', ')}`
+              ? `${caps.host.os} (${caps.host.arch}) · ${Math.round((caps.host.totalRamBytes || 0) / (1024 * 1024 * 1024))} GB Total RAM${
+                  caps.host.availableRamBytes !== null && caps.host.availableRamBytes !== undefined
+                    ? ` (~${(caps.host.availableRamBytes / (1024 * 1024 * 1024)).toFixed(1)} GB avail)`
+                    : ''
+                } · GPU: ${(caps.host.gpuBackends || ['cpu']).join(', ')}`
               : capError || 'Checking local machine capabilities...'}
           </div>
         </div>
@@ -262,10 +280,21 @@ export function RuntimeCapabilitiesCard() {
       )}
 
       {showDetails && caps?.host && (
-        <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #1e293b', fontSize: 11, color: '#94a3b8', fontFamily: 'monospace' }}>
-          FFmpeg: {caps.host.ffmpegAvailable ? caps.host.ffmpegVersion || 'available' : 'unavailable'} | Python:{' '}
-          {caps.host.pythonAvailable ? `${caps.host.pythonVersion} (${caps.host.pythonSource})` : 'unavailable'} | MPS:{' '}
-          {String(caps.host.mpsAvailable)} | CUDA: {String(caps.host.cudaAvailable)}
+        <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #1e293b', fontSize: 11, color: '#94a3b8', fontFamily: 'monospace', lineHeight: 1.5 }}>
+          <div>
+            FFmpeg: {caps.host.ffmpegAvailable ? caps.host.ffmpegVersion || 'available' : 'unavailable'} | Python:{' '}
+            {caps.host.pythonAvailable ? `${caps.host.pythonVersion} (${caps.host.pythonSource})` : 'unavailable'} | MPS:{' '}
+            {String(caps.host.mpsAvailable)} | CUDA: {String(caps.host.cudaAvailable)} | Swap:{' '}
+            {caps.host.swapUsedBytes !== null ? `${Math.round(caps.host.swapUsedBytes / (1024 * 1024))} MB` : 'n/a'} | Free Disk:{' '}
+            {caps.host.freeDiskBytes !== null ? `${(caps.host.freeDiskBytes / (1024 * 1024 * 1024)).toFixed(1)} GB` : 'n/a'}
+          </div>
+          {caps.models?.sdxlBase && caps.models?.sdxlLightning && (
+            <div style={{ marginTop: 6, color: '#cbd5e1' }}>
+              SDXL Base ({caps.models.sdxlBase.detectedRevision?.slice(0, 8) || 'no-rev'}): files={caps.models.sdxlBase.fileStatus}, hash={caps.models.sdxlBase.hashStatus}, prov={caps.models.sdxlBase.provenanceStatus}, review={caps.models.sdxlBase.commercialReviewStatus}
+              {' | '}
+              SDXL Lightning ({caps.models.sdxlLightning.detectedRevision?.slice(0, 8) || 'no-rev'}): files={caps.models.sdxlLightning.fileStatus}, hash={caps.models.sdxlLightning.hashStatus}, prov={caps.models.sdxlLightning.provenanceStatus}, review={caps.models.sdxlLightning.commercialReviewStatus}
+            </div>
+          )}
         </div>
       )}
     </div>

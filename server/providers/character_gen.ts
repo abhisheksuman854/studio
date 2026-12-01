@@ -6,7 +6,13 @@ import { promisify } from 'node:util';
 import type { DB } from '../db.js';
 import { Resvg } from '@resvg/resvg-js';
 import { resolvePythonRuntime } from '../runtime/python_runtime.js';
-import { withResourceAdmission, WORKLOAD_PROFILES, ResourceAdmissionError } from '../runtime/resource_admission.js';
+import {
+  withResourceAdmission,
+  WORKLOAD_PROFILES,
+  ResourceAdmissionError,
+  type AdmissionHostMetrics,
+} from '../runtime/resource_admission.js';
+import { verifySdxlBundle, type SdxlBundleVerification } from '../runtime/model_manifest.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -167,7 +173,7 @@ async function executeLocalSDXL(params: {
       try {
         parsed = JSON.parse(lines[i]);
         if (parsed && parsed.ok) break;
-      } catch (_) {}
+      } catch (_) { }
     }
 
     if (!parsed || !parsed.ok) {
@@ -203,10 +209,24 @@ function generateTestMockImage(targetFilePath: string, name: string): void {
 export class CharacterGeneratorProvider {
   private db: DB;
   private coordinator?: any;
+  private verifySdxlFn: () => Promise<SdxlBundleVerification>;
+  private hostMetrics?: AdmissionHostMetrics;
+  private executeSdxlFn: typeof executeLocalSDXL;
 
-  constructor(db: DB, coordinator?: any) {
+  constructor(
+    db: DB,
+    coordinator?: any,
+    options?: {
+      verifySdxlFn?: () => Promise<SdxlBundleVerification>;
+      hostMetrics?: AdmissionHostMetrics;
+      executeSdxlFn?: typeof executeLocalSDXL;
+    },
+  ) {
     this.db = db;
     this.coordinator = coordinator;
+    this.verifySdxlFn = options?.verifySdxlFn ?? (() => verifySdxlBundle());
+    this.hostMetrics = options?.hostMetrics;
+    this.executeSdxlFn = options?.executeSdxlFn ?? executeLocalSDXL;
   }
 
   private async runLocalSdxlWithAdmission(params: {
@@ -219,12 +239,39 @@ export class CharacterGeneratorProvider {
     steps?: number;
     ownerId: string;
   }) {
+    const verification = await this.verifySdxlFn();
+    if (!verification.manifestLoaded || verification.fileStatus !== 'PRESENT') {
+      throw new ResourceAdmissionError(
+        'MISSING_MODEL',
+        verification.failureReasons[0] || 'Local SDXL model weights are missing or incomplete.',
+        false,
+      );
+    }
+    if (verification.hashStatus !== 'VERIFIED' || verification.provenanceStatus !== 'VERIFIED') {
+      throw new ResourceAdmissionError(
+        'UNVERIFIED_PROVENANCE',
+        verification.failureReasons[0] || 'Local SDXL model SHA-256 or upstream provenance is unverified.',
+        false,
+      );
+    }
+    if (
+      verification.licenceStatus !== 'VERIFIED' ||
+      !verification.commercialCleared ||
+      verification.commercialReviewStatus !== 'CLEARED'
+    ) {
+      throw new ResourceAdmissionError(
+        'LICENCE_RESTRICTED',
+        verification.failureReasons[0] || 'Local SDXL licence or commercial review is incomplete.',
+        false,
+      );
+    }
+
     return withResourceAdmission(
       this.coordinator,
       WORKLOAD_PROFILES.SDXL,
       params.ownerId,
-      () => executeLocalSDXL(params),
-      { enforceHeadroom: true },
+      () => this.executeSdxlFn(params),
+      { enforceHeadroom: true, hostMetrics: this.hostMetrics },
     );
   }
 

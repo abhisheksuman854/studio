@@ -39,15 +39,40 @@ test('Sprint 6.2.4 - Runtime Admission Hardening, Child Lifecycle & SDXL Verific
         };
       },
     };
-    const provider = new CharacterGeneratorProvider(db, mockCoord);
+    const verifiedSdxlMock = async () => ({
+      manifestLoaded: true,
+      manifestPath: 'mock',
+      sdxlBase: {} as any,
+      sdxlLightning: {} as any,
+      fileStatus: 'PRESENT' as const,
+      hashStatus: 'VERIFIED' as const,
+      provenanceStatus: 'VERIFIED' as const,
+      licenceStatus: 'VERIFIED' as const,
+      commercialCleared: true,
+      commercialReviewStatus: 'CLEARED' as const,
+      licenceIdentifier: 'CreativeML Open RAIL++-M',
+      usageRestrictions: [],
+      allGatesCleared: true,
+      failureReasons: [],
+    });
+    const healthyHostMetrics = {
+      totalRamBytes: 18 * GB,
+      availableRamBytes: 12 * GB,
+      freeDiskBytes: 50 * GB,
+    };
+    const provider = new CharacterGeneratorProvider(db, mockCoord, {
+      verifySdxlFn: verifiedSdxlMock,
+      hostMetrics: healthyHostMetrics,
+      executeSdxlFn: async () => ({ ok: false, error: 'Simulated Python runtime unavailability' }),
+    });
     const prevNodeEnv = process.env.NODE_ENV;
     const prevPy = process.env.AURAVO_PYTHON_BIN;
     process.env.NODE_ENV = 'production';
     process.env.AURAVO_PYTHON_BIN = '/nonexistent/python_sdxl_test';
 
     try {
-      // On 8GB host, SDXL admission rejects with INSUFFICIENT_HARDWARE before even spawning Python;
-      // on >=12GB host, it acquires, fails Python check, and releases.
+      // Deterministic >=12GB & 12GB-available host: provenance/licence cleared in mock,
+      // acquires SDXL coordinator slot, fails Python check, and releases cleanly.
       await assert.rejects(() =>
         provider.generatePortraitPreview({
           name: 'Test Hero',
@@ -55,12 +80,8 @@ test('Sprint 6.2.4 - Runtime Admission Hardening, Child Lifecycle & SDXL Verific
           clothingStyle: 'jacket',
         }),
       );
-      if (os.totalmem() >= 12 * GB) {
-        assert.equal(acquired, 1);
-        assert.equal(released, 1);
-      } else {
-        assert.equal(acquired, 0);
-      }
+      assert.equal(acquired, 1);
+      assert.equal(released, 1);
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
       if (prevPy === undefined) delete process.env.AURAVO_PYTHON_BIN;

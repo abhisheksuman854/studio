@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import type { DB } from '../db.js';
 import { LocalTTSProvider } from './tts.js';
 import { resolvePythonRuntime } from '../runtime/python_runtime.js';
-import { withResourceAdmission, WORKLOAD_PROFILES } from '../runtime/resource_admission.js';
+import { withResourceAdmission, WORKLOAD_PROFILES, runManagedChildProcess } from '../runtime/resource_admission.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -371,7 +371,7 @@ export class VideoStudioProvider {
         if (hasSubtitle) args.push('--subtitle', options.subtitleText!.trim());
         if (hasBadge) args.push('--character-name', character.name);
 
-        await execFileAsync(pythonBin, args, { maxBuffer: 10 * 1024 * 1024 });
+        await runManagedChildProcess(pythonBin, args, { timeoutMs: 30_000 });
       }
 
       // 8. Background Music resolution
@@ -493,29 +493,31 @@ export class VideoStudioProvider {
         outputPath
       );
 
-      // Execute FFmpeg render
-      await execFileAsync(ffmpegBin, ffmpegArgs, { maxBuffer: 50 * 1024 * 1024 });
+      // Execute bounded FFmpeg render
+      await runManagedChildProcess(ffmpegBin, ['-nostdin', ...ffmpegArgs], { timeoutMs: 120_000 });
 
       // 10. Generate Thumbnail PNG (from mid-frame)
       const midSec = Math.max(0.5, targetDuration / 2);
-      await execFileAsync(ffmpegBin, [
+      await runManagedChildProcess(ffmpegBin, [
+        '-nostdin',
         '-y',
         '-ss', String(midSec),
         '-i', outputPath,
         '-vframes', '1',
         '-vf', 'scale=540:-1',
         thumbPath,
-      ]);
+      ], { timeoutMs: 30_000 });
 
       // 11. Generate Multi-Frame Contact Sheet PNG (8 frames showing progression)
       try {
-        await execFileAsync(ffmpegBin, [
+        await runManagedChildProcess(ffmpegBin, [
+          '-nostdin',
           '-y',
           '-i', outputPath,
           '-vf', 'fps=4,scale=320:426,tile=4x2',
           '-vframes', '1',
           contactSheetPath,
-        ]);
+        ], { timeoutMs: 30_000 });
       } catch (err) {
         console.warn('[VideoStudio] Contact sheet generation non-fatal failure:', err);
       }

@@ -701,11 +701,23 @@ export function CharactersStudio({
                 borderRadius: 8,
                 padding: '8px 10px',
                 marginBottom: 12,
-                lineHeight: 1.4,
+                lineHeight: 1.45,
               }}
             >
-              Local SDXL preview disabled ({sdxlGate.status}): {sdxlGate.reason || 'Unavailable on this machine.'}{' '}
-              Saving uses Auravo Local Vector fallback (AURAVO_LOCAL_VECTOR_V1).
+              <div>
+                <b>Local SDXL preview disabled ({sdxlGate.status}):</b> {sdxlGate.reason || 'Unavailable on this machine.'}
+              </div>
+              {sdxlGate.gates && (
+                <div style={{ marginTop: 4, color: '#cbd5e1', fontSize: 10 }}>
+                  Files: {sdxlGate.gates.fileStatus} · Hashes: {sdxlGate.gates.hashStatus} · Provenance: {sdxlGate.gates.provenanceStatus} · Licence Review: {sdxlGate.gates.commercialReviewStatus}
+                  {sdxlGate.gates.requiredHeadroomBytes && sdxlGate.gates.availableHeadroomBytes !== null && sdxlGate.gates.availableHeadroomBytes !== undefined
+                    ? ` · Headroom: ${Math.round(sdxlGate.gates.availableHeadroomBytes / (1024 * 1024))} / ${Math.round(sdxlGate.gates.requiredHeadroomBytes / (1024 * 1024))} MB`
+                    : ''}
+                </div>
+              )}
+              <div style={{ marginTop: 4, color: '#93c5fd' }}>
+                Safe fallback active: saving uses <b>Auravo Local Vector ({sdxlGate.gates?.fallbackProviderId || 'AURAVO_LOCAL_VECTOR_V1'})</b>.
+              </div>
             </div>
           )}
 

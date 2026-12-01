@@ -4,18 +4,46 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolvePythonRuntime, type PythonRuntimeResolution } from './python_runtime.js';
+import {
+  verifySdxlBundle,
+  type CommercialReviewStatus,
+  type FileExistenceStatus,
+  type HashVerificationStatus,
+  type LicenceVerificationStatus,
+  type SdxlBundleVerification,
+  type SingleModelVerification,
+  type SourceProvenanceStatus,
+} from './model_manifest.js';
+import { getRequiredMemoryHeadroomBytes, WORKLOAD_PROFILES } from './resource_admission.js';
 
 const execFileAsync = promisify(execFile);
 
 export type CapabilityStatus =
   | 'AVAILABLE'
   | 'AVAILABLE_WITH_LIMITATIONS'
+  | 'FALLBACK_AVAILABLE'
   | 'UNAVAILABLE_HARDWARE'
   | 'UNAVAILABLE_DEPENDENCY'
   | 'UNAVAILABLE_MODEL'
+  | 'UNAVAILABLE_PROVENANCE'
   | 'UNAVAILABLE_LICENCE'
   | 'UNAVAILABLE_RESOURCE'
+  | 'UNAVAILABLE_RESOURCE_HEADROOM'
   | 'NOT_IMPLEMENTED';
+
+export interface FeatureCapabilityGates {
+  fileStatus?: FileExistenceStatus | 'NOT_APPLICABLE';
+  hashStatus?: HashVerificationStatus | 'NOT_APPLICABLE';
+  provenanceStatus?: SourceProvenanceStatus | 'NOT_APPLICABLE';
+  licenceStatus?: LicenceVerificationStatus | 'NOT_APPLICABLE';
+  commercialCleared?: boolean | null;
+  commercialReviewStatus?: CommercialReviewStatus | 'NOT_APPLICABLE';
+  hardwareCompatible?: boolean;
+  resourceReady?: boolean;
+  requiredHeadroomBytes?: number | null;
+  availableHeadroomBytes?: number | null;
+  fallbackProviderId?: string | null;
+}
 
 export interface FeatureCapability {
   status: CapabilityStatus;
@@ -24,6 +52,7 @@ export interface FeatureCapability {
   limitations?: string[];
   requiredTier?: string;
   checkedAt: string;
+  gates?: FeatureCapabilityGates;
 }
 
 export interface ProviderAvailability {
@@ -70,6 +99,10 @@ export interface AuravoCapabilities {
     videoComposition: FeatureCapability;
     videoExport: FeatureCapability;
   };
+  models?: {
+    sdxlBase: SingleModelVerification;
+    sdxlLightning: SingleModelVerification;
+  };
 }
 
 export type SdxlModelStatus = 'VERIFIED' | 'NOT_FOUND' | 'INCOMPLETE';
@@ -92,6 +125,7 @@ export interface HardwareProbeSnapshot {
   sdxlLicencePresent: boolean;
   sdxlModelStatus?: SdxlModelStatus;
   sdxlLicenceStatus?: SdxlLicenceStatus;
+  sdxlManifest?: SdxlBundleVerification | null;
   appleVisionAvailable: boolean;
   neuralWeightsPresent: boolean;
   neuralLicenceCleared: boolean;
@@ -137,7 +171,8 @@ async function probeMemoryAndSwap(timeoutMs = 1500): Promise<{ availableRamBytes
         const m = new RegExp(`Pages ${label}:\\s+(\\d+)\\.`, 'i').exec(vmOut);
         return m ? Number(m[1]) : 0;
       };
-      const freePages = getPages('free') + getPages('inactive') + getPages('speculative');
+      // Match resource_admission.ts conservative headroom: free + speculative + 75% of inactive.
+      const freePages = getPages('free') + getPages('speculative') + Math.floor(getPages('inactive') * 0.75);
       if (freePages > 0) {
         availableRamBytes = freePages * pageSize;
       }
@@ -250,19 +285,37 @@ export function inspectSdxlCacheDirectory(cacheDirs?: string[]): {
   };
 }
 
-export async function collectHostProbeSnapshot(timeoutMs = 2500): Promise<HardwareProbeSnapshot> {
+export async function collectHostProbeSnapshot(timeoutMs = 5000): Promise<HardwareProbeSnapshot> {
   const storageDir = path.resolve('./data/storage');
   const modelCacheDir = process.env.AURAVO_MODEL_CACHE || path.join(os.homedir(), '.local', 'share', 'auravo');
   const landmarkBin = path.resolve('./server/bin/detect_face_landmarks');
 
-  const [memSwap, ffmpeg, motionPython, sdxlPython] = await Promise.all([
+  const [memSwap, ffmpeg, motionPython, sdxlPython, sdxlManifest] = await Promise.all([
     probeMemoryAndSwap(Math.min(timeoutMs, 1500)),
     probeFfmpeg(Math.min(timeoutMs, 2000)),
     resolvePythonRuntime({ requiredModules: ['torch', 'PIL', 'numpy'], probeGpu: true, timeoutMs }),
     resolvePythonRuntime({ requiredModules: ['torch', 'diffusers', 'PIL'], probeGpu: true, timeoutMs }),
+    verifySdxlBundle(),
   ]);
 
   const sdxlCheck = inspectSdxlCacheDirectory();
+  const manifestComplete =
+    sdxlManifest.manifestLoaded &&
+    sdxlManifest.fileStatus === 'PRESENT' &&
+    sdxlManifest.hashStatus === 'VERIFIED' &&
+    sdxlManifest.provenanceStatus === 'VERIFIED';
+
+  const derivedModelStatus: SdxlModelStatus = sdxlManifest.manifestLoaded
+    ? manifestComplete
+      ? 'VERIFIED'
+      : sdxlManifest.fileStatus === 'MISSING'
+      ? 'NOT_FOUND'
+      : 'INCOMPLETE'
+    : sdxlCheck.modelStatus;
+
+  const derivedLicenceStatus: SdxlLicenceStatus = sdxlManifest.manifestLoaded
+    ? sdxlManifest.licenceStatus
+    : sdxlCheck.licenceStatus;
 
   return {
     os: process.platform,
@@ -277,10 +330,15 @@ export async function collectHostProbeSnapshot(timeoutMs = 2500): Promise<Hardwa
     ffmpegVersion: ffmpeg.version,
     motionPython,
     sdxlPython,
-    sdxlWeightsPresent: sdxlCheck.weightsPresent,
-    sdxlLicencePresent: sdxlCheck.licencePresent,
-    sdxlModelStatus: sdxlCheck.modelStatus,
-    sdxlLicenceStatus: sdxlCheck.licenceStatus,
+    sdxlWeightsPresent: sdxlManifest.manifestLoaded
+      ? sdxlManifest.fileStatus === 'PRESENT'
+      : sdxlCheck.weightsPresent,
+    sdxlLicencePresent: sdxlManifest.manifestLoaded
+      ? sdxlManifest.licenceStatus !== 'UNVERIFIED'
+      : sdxlCheck.licencePresent,
+    sdxlModelStatus: derivedModelStatus,
+    sdxlLicenceStatus: derivedLicenceStatus,
+    sdxlManifest,
     appleVisionAvailable: process.platform === 'darwin' && fs.existsSync(landmarkBin),
     neuralWeightsPresent: false,
     neuralLicenceCleared: false,
@@ -389,64 +447,222 @@ export function evaluateCapabilitiesFromSnapshot(
     };
   }
 
-  // 4. Local SDXL Portrait Generation
-  const sdxlModelStatus: SdxlModelStatus =
-    snap.sdxlModelStatus ?? (snap.sdxlWeightsPresent ? 'VERIFIED' : 'NOT_FOUND');
-  const sdxlLicenceStatus: SdxlLicenceStatus =
-    snap.sdxlLicenceStatus ?? (snap.sdxlLicencePresent ? 'RESTRICTED' : 'UNVERIFIED');
+  // 4. Local SDXL Portrait Generation (strictly separates hardware, python, files, hashes/provenance, licence/review, and headroom)
+  const sdxlRequiredHeadroomBytes = getRequiredMemoryHeadroomBytes(WORKLOAD_PROFILES.SDXL);
+  const sdxlHardwareCompatible = snap.totalRamBytes >= 12 * GB || cudaAvailable;
+  const sdxlCacheLowDisk =
+    snap.modelCacheFreeDiskBytes !== null &&
+    snap.modelCacheFreeDiskBytes < WORKLOAD_PROFILES.SDXL.estimatedDiskMB * 2 * 1024 * 1024;
+  const sdxlMemHeadroomLow =
+    snap.availableRamBytes !== null && snap.availableRamBytes < sdxlRequiredHeadroomBytes;
+  const sdxlResourceReady = !heavyBusy && !lowDisk && !sdxlCacheLowDisk && !sdxlMemHeadroomLow;
 
+  const manifest = snap.sdxlManifest ?? null;
   let localSdxlPortraitGeneration: FeatureCapability;
-  if (snap.totalRamBytes < 12 * GB && !cudaAvailable) {
-    localSdxlPortraitGeneration = {
-      status: 'UNAVAILABLE_HARDWARE',
-      providerId: 'sdxl_lightning_local',
-      reason: 'Local SDXL portrait generation requires >= 12 GB unified RAM or CUDA GPU.',
-      requiredTier: 'TIER_2_ENHANCED',
-      checkedAt,
+
+  if (manifest && manifest.manifestLoaded) {
+    const baseGates: FeatureCapabilityGates = {
+      fileStatus: manifest.fileStatus,
+      hashStatus: manifest.hashStatus,
+      provenanceStatus: manifest.provenanceStatus,
+      licenceStatus: manifest.licenceStatus,
+      commercialCleared: manifest.commercialCleared,
+      commercialReviewStatus: manifest.commercialReviewStatus,
+      hardwareCompatible: sdxlHardwareCompatible,
+      resourceReady: sdxlResourceReady,
+      requiredHeadroomBytes: sdxlRequiredHeadroomBytes,
+      availableHeadroomBytes: snap.availableRamBytes,
+      fallbackProviderId: 'AURAVO_LOCAL_VECTOR_V1',
     };
-  } else if (!snap.sdxlPython.available) {
-    localSdxlPortraitGeneration = {
-      status: 'UNAVAILABLE_DEPENDENCY',
-      providerId: 'sdxl_lightning_local',
-      reason: snap.sdxlPython.diagnosticReason,
-      requiredTier: 'TIER_2_ENHANCED',
-      checkedAt,
-    };
-  } else if (sdxlModelStatus !== 'VERIFIED') {
-    localSdxlPortraitGeneration = {
-      status: 'UNAVAILABLE_MODEL',
-      providerId: 'sdxl_lightning_local',
-      reason:
-        sdxlModelStatus === 'INCOMPLETE'
-          ? 'Local SDXL model cache is incomplete (missing base/lightning checkpoints).'
-          : 'Local SDXL model weights are not cached on this machine.',
-      requiredTier: 'TIER_2_ENHANCED',
-      checkedAt,
-    };
-  } else if (sdxlLicenceStatus === 'UNVERIFIED') {
-    localSdxlPortraitGeneration = {
-      status: 'UNAVAILABLE_LICENCE',
-      providerId: 'sdxl_lightning_local',
-      reason: 'SDXL model licence metadata is missing or unverified.',
-      requiredTier: 'TIER_2_ENHANCED',
-      checkedAt,
-    };
-  } else if (heavyBusy || lowMem || lowDisk) {
-    localSdxlPortraitGeneration = {
-      status: 'UNAVAILABLE_RESOURCE',
-      providerId: 'sdxl_lightning_local',
-      reason: 'Insufficient memory or disk headroom to launch SDXL inference safely.',
-      requiredTier: 'TIER_2_ENHANCED',
-      checkedAt,
-    };
+
+    if (!sdxlHardwareCompatible) {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_HARDWARE',
+        providerId: 'sdxl_lightning_local',
+        reason: 'Local SDXL portrait generation requires >= 12 GB unified RAM or CUDA GPU.',
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: baseGates,
+      };
+    } else if (!snap.sdxlPython.available) {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_DEPENDENCY',
+        providerId: 'sdxl_lightning_local',
+        reason: snap.sdxlPython.diagnosticReason,
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: baseGates,
+      };
+    } else if (manifest.fileStatus !== 'PRESENT') {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_MODEL',
+        providerId: 'sdxl_lightning_local',
+        reason:
+          manifest.failureReasons[0] ||
+          (manifest.fileStatus === 'INCOMPLETE'
+            ? 'Local SDXL model cache is incomplete.'
+            : 'Local SDXL model weights are not cached on this machine.'),
+        limitations: manifest.usageRestrictions,
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: baseGates,
+      };
+    } else if (manifest.hashStatus !== 'VERIFIED' || manifest.provenanceStatus !== 'VERIFIED') {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_PROVENANCE',
+        providerId: 'sdxl_lightning_local',
+        reason:
+          manifest.failureReasons[0] ||
+          `SDXL provenance unverified (${manifest.provenanceStatus}); hashes: ${manifest.hashStatus}.`,
+        limitations: manifest.usageRestrictions,
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: baseGates,
+      };
+    } else if (
+      manifest.licenceStatus !== 'VERIFIED' ||
+      !manifest.commercialCleared ||
+      manifest.commercialReviewStatus !== 'CLEARED'
+    ) {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_LICENCE',
+        providerId: 'sdxl_lightning_local',
+        reason:
+          manifest.failureReasons[0] ||
+          `SDXL licence (${manifest.licenceIdentifier || 'unknown'}) requires commercial review (${manifest.commercialReviewStatus}).`,
+        limitations: manifest.usageRestrictions,
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: baseGates,
+      };
+    } else if (heavyBusy || lowDisk || sdxlCacheLowDisk) {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_RESOURCE',
+        providerId: 'sdxl_lightning_local',
+        reason: heavyBusy
+          ? 'Another heavy generation reservation is currently active.'
+          : 'Insufficient free disk space for safe SDXL execution.',
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: baseGates,
+      };
+    } else if (sdxlMemHeadroomLow) {
+      const needMB = Math.round(sdxlRequiredHeadroomBytes / (1024 * 1024));
+      const availMB = Math.round((snap.availableRamBytes ?? 0) / (1024 * 1024));
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_RESOURCE_HEADROOM',
+        providerId: 'sdxl_lightning_local',
+        reason: `Hardware meets >= 12 GB floor, but current conservative memory headroom (~${availMB} MB) is below required SDXL admission floor (~${needMB} MB).`,
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: baseGates,
+      };
+    } else {
+      localSdxlPortraitGeneration = {
+        status: manifest.usageRestrictions.length > 0 ? 'AVAILABLE_WITH_LIMITATIONS' : 'AVAILABLE',
+        providerId: 'sdxl_lightning_local',
+        limitations:
+          manifest.usageRestrictions.length > 0
+            ? manifest.usageRestrictions
+            : ['All SDXL provenance, licence, hardware, and memory headroom gates verified.'],
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: baseGates,
+      };
+    }
   } else {
-    localSdxlPortraitGeneration = {
-      status: 'AVAILABLE_WITH_LIMITATIONS',
-      providerId: 'sdxl_lightning_local',
-      limitations: ['Model weights governed by CreativeML Open RAIL++-M (restricted licence)'],
-      requiredTier: 'TIER_2_ENHANCED',
-      checkedAt,
+    const sdxlModelStatus: SdxlModelStatus =
+      snap.sdxlModelStatus ?? (snap.sdxlWeightsPresent ? 'VERIFIED' : 'NOT_FOUND');
+    const sdxlLicenceStatus: SdxlLicenceStatus =
+      snap.sdxlLicenceStatus ?? (snap.sdxlLicencePresent ? 'RESTRICTED' : 'UNVERIFIED');
+    const fallbackGates: FeatureCapabilityGates = {
+      fileStatus:
+        sdxlModelStatus === 'VERIFIED'
+          ? 'PRESENT'
+          : sdxlModelStatus === 'INCOMPLETE'
+          ? 'INCOMPLETE'
+          : 'MISSING',
+      hashStatus: 'UNVERIFIED',
+      provenanceStatus: sdxlModelStatus === 'VERIFIED' ? 'UNVERIFIED' : 'UNVERIFIED',
+      licenceStatus: sdxlLicenceStatus,
+      commercialCleared: null,
+      commercialReviewStatus: sdxlLicenceStatus === 'UNVERIFIED' ? 'REVIEW_REQUIRED' : 'RESTRICTED',
+      hardwareCompatible: sdxlHardwareCompatible,
+      resourceReady: sdxlResourceReady,
+      requiredHeadroomBytes: sdxlRequiredHeadroomBytes,
+      availableHeadroomBytes: snap.availableRamBytes,
+      fallbackProviderId: 'AURAVO_LOCAL_VECTOR_V1',
     };
+
+    if (!sdxlHardwareCompatible) {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_HARDWARE',
+        providerId: 'sdxl_lightning_local',
+        reason: 'Local SDXL portrait generation requires >= 12 GB unified RAM or CUDA GPU.',
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: fallbackGates,
+      };
+    } else if (!snap.sdxlPython.available) {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_DEPENDENCY',
+        providerId: 'sdxl_lightning_local',
+        reason: snap.sdxlPython.diagnosticReason,
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: fallbackGates,
+      };
+    } else if (sdxlModelStatus !== 'VERIFIED') {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_MODEL',
+        providerId: 'sdxl_lightning_local',
+        reason:
+          sdxlModelStatus === 'INCOMPLETE'
+            ? 'Local SDXL model cache is incomplete (missing base/lightning checkpoints).'
+            : 'Local SDXL model weights are not cached on this machine.',
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: fallbackGates,
+      };
+    } else if (sdxlLicenceStatus === 'UNVERIFIED') {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_LICENCE',
+        providerId: 'sdxl_lightning_local',
+        reason: 'SDXL model licence metadata is missing or unverified.',
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: fallbackGates,
+      };
+    } else if (heavyBusy || lowDisk || sdxlCacheLowDisk || lowMem) {
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_RESOURCE',
+        providerId: 'sdxl_lightning_local',
+        reason: 'Insufficient memory or disk headroom to launch SDXL inference safely.',
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: fallbackGates,
+      };
+    } else if (sdxlMemHeadroomLow) {
+      const needMB = Math.round(sdxlRequiredHeadroomBytes / (1024 * 1024));
+      const availMB = Math.round((snap.availableRamBytes ?? 0) / (1024 * 1024));
+      localSdxlPortraitGeneration = {
+        status: 'UNAVAILABLE_RESOURCE_HEADROOM',
+        providerId: 'sdxl_lightning_local',
+        reason: `Hardware meets >= 12 GB floor, but current conservative memory headroom (~${availMB} MB) is below required SDXL admission floor (~${needMB} MB).`,
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: fallbackGates,
+      };
+    } else {
+      localSdxlPortraitGeneration = {
+        status: 'AVAILABLE_WITH_LIMITATIONS',
+        providerId: 'sdxl_lightning_local',
+        limitations: ['Model weights governed by CreativeML Open RAIL++-M (restricted licence)'],
+        requiredTier: 'TIER_2_ENHANCED',
+        checkedAt,
+        gates: fallbackGates,
+      };
+    }
   }
 
   // 5. Experimental 2D Facial Animation (Living Character)
@@ -556,6 +772,14 @@ export function evaluateCapabilitiesFromSnapshot(
       videoComposition: makeFfmpegCapability('video_studio_ffmpeg'),
       videoExport: makeFfmpegCapability('video_studio_ffmpeg_export'),
     },
+    ...(manifest?.manifestLoaded
+      ? {
+          models: {
+            sdxlBase: manifest.sdxlBase,
+            sdxlLightning: manifest.sdxlLightning,
+          },
+        }
+      : {}),
   };
 }
 
@@ -566,7 +790,7 @@ export class CapabilityService {
 
   constructor(options?: { ttlMs?: number; probeFn?: () => Promise<HardwareProbeSnapshot> }) {
     this.ttlMs = options?.ttlMs ?? DEFAULT_CACHE_TTL_MS;
-    this.probeFn = options?.probeFn ?? (() => collectHostProbeSnapshot(2500));
+    this.probeFn = options?.probeFn ?? (() => collectHostProbeSnapshot(5000));
   }
 
   public async getCapabilities(forceRefresh = false): Promise<AuravoCapabilities> {

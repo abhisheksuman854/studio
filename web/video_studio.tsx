@@ -838,10 +838,10 @@ export function VideoStudio({
               marginBottom: 12,
             }}
           >
-            {exportedVideo?.videoUrl || composedResult?.videoUrl || previewResult?.clipUrl ? (
+            {exportedVideo?.video?.videoUrl || exportedVideo?.videoUrl || composedResult?.videoUrl || previewResult?.clipUrl ? (
               <video
-                key={exportedVideo?.videoUrl || composedResult?.videoUrl || previewResult?.clipUrl}
-                src={exportedVideo?.videoUrl || composedResult?.videoUrl || previewResult?.clipUrl}
+                key={exportedVideo?.video?.videoUrl || exportedVideo?.videoUrl || composedResult?.videoUrl || previewResult?.clipUrl}
+                src={exportedVideo?.video?.videoUrl || exportedVideo?.videoUrl || composedResult?.videoUrl || previewResult?.clipUrl}
                 controls
                 style={{ maxWidth: '100%', maxHeight: 320, borderRadius: 8 }}
               />

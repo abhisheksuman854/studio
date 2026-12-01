@@ -12,6 +12,7 @@ export type StructuredResourceErrorCode =
   | 'TEMPORARY_RESOURCE_PRESSURE'
   | 'MISSING_DEPENDENCY'
   | 'MISSING_MODEL'
+  | 'UNVERIFIED_PROVENANCE'
   | 'LICENCE_RESTRICTED'
   | 'RUNTIME_EXECUTION_FAILURE'
   | 'RESERVATION_FAILED'
@@ -93,6 +94,18 @@ export interface AdmissionOptions {
 }
 
 const MB = 1024 * 1024;
+
+export const DEFAULT_MEMORY_SAFETY_MULTIPLIER = 1.25;
+export const DEFAULT_OS_RESERVE_MB = 256;
+
+export function getRequiredMemoryHeadroomBytes(
+  profile: WorkloadProfile,
+  memorySafetyMultiplier = DEFAULT_MEMORY_SAFETY_MULTIPLIER,
+  osReserveMB = DEFAULT_OS_RESERVE_MB,
+): number {
+  const requiredMB = profile.estimatedPeakRamMB * memorySafetyMultiplier + osReserveMB;
+  return Math.round(requiredMB * MB);
+}
 
 export async function measureLiveHostMetrics(): Promise<AdmissionHostMetrics> {
   const totalRamBytes = os.totalmem();
