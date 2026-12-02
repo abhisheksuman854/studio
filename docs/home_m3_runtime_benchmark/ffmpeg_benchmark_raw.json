@@ -1,0 +1,63 @@
+{
+  "timestamp": "2026-12-02T16:45:28.723Z",
+  "renders": [
+    {
+      "label": "9x16_720p_3scene",
+      "targetDimensions": "720x1280",
+      "renderDurationMs": 812.2,
+      "fileSizeBytes": 936667,
+      "fileSizeMB": 0.89,
+      "durationSec": 5.6,
+      "bitRate": 1338095,
+      "videoStream": {
+        "codec": "h264",
+        "width": 720,
+        "height": 1280,
+        "avgFrameRate": "30/1",
+        "nbFrames": 168,
+        "pixFmt": "yuv420p"
+      },
+      "audioStream": {
+        "codec": "aac",
+        "sampleRate": "44100",
+        "channels": 2
+      },
+      "decodeIntegrityPass": true
+    },
+    {
+      "label": "9x16_1080p_3scene",
+      "targetDimensions": "1080x1920",
+      "renderDurationMs": 1515.5,
+      "fileSizeBytes": 1617967,
+      "fileSizeMB": 1.54,
+      "durationSec": 5.6,
+      "bitRate": 2311381,
+      "videoStream": {
+        "codec": "h264",
+        "width": 1080,
+        "height": 1920,
+        "avgFrameRate": "30/1",
+        "nbFrames": 168,
+        "pixFmt": "yuv420p"
+      },
+      "audioStream": {
+        "codec": "aac",
+        "sampleRate": "44100",
+        "channels": 2
+      },
+      "decodeIntegrityPass": true
+    }
+  ],
+  "cpuContentionComparison": {
+    "soloLlm": {
+      "totalMs": 1099.5,
+      "evalCount": 53,
+      "tokensPerSec": 100.91
+    },
+    "concurrentLlmDuring1080pEncode": {
+      "totalMs": 1806.2,
+      "evalCount": 69,
+      "tokensPerSec": 99.97
+    }
+  }
+}
