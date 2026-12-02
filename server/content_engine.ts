@@ -19,6 +19,9 @@ import { FFmpegVideoProvider, generateSrtContent } from './providers/video.js';
 import { AIDanceMotionProvider } from './providers/dance_motion.js';
 import { NeuralDanceProvider, formatHumanReadableGpuError } from './providers/neural_dance.js';
 import { CharacterGeneratorProvider } from './providers/character_gen.js';
+import { ComfyUIAdapterError } from './providers/comfyui_adapter.js';
+import { ComfyUIImageJobService } from './providers/comfyui_image_job_service.js';
+import { listApprovedWorkflowTemplates } from './providers/comfyui_workflows.js';
 import { LivePortraitFaceAnimatorProvider } from './providers/face_animator.js';
 import { RAGEngine } from './providers/rag_engine.js';
 
@@ -214,7 +217,7 @@ export const DANCER_ARCHETYPES = [
   },
 ];
 
-export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvider; ragEngine?: RAGEngine; coordinator?: any }): Router {
+export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvider; ragEngine?: RAGEngine; coordinator?: any; comfyuiJobs?: ComfyUIImageJobService }): Router {
   const router = express.Router();
 
   const ragEngine = providers?.ragEngine ?? new RAGEngine(db);
@@ -223,6 +226,7 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
   const imageProvider = new LocalImageProvider();
   const videoProvider = new FFmpegVideoProvider();
   const characterGen = new CharacterGeneratorProvider(db, providers?.coordinator);
+  const comfyuiJobs = providers?.comfyuiJobs ?? new ComfyUIImageJobService({ db, coordinator: providers?.coordinator });
 
   // RAG Choreography & Consistency Knowledge Store API (Tenant-Scoped)
   router.get('/rag/knowledge', (req: Request, res: Response) => {
@@ -477,6 +481,117 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
     } catch (err: any) {
       res.status(500).json({ error: err.message || 'Failed to generate portrait preview' });
     }
+  });
+
+  // ComfyUI Worker Health Check (loopback-only)
+  router.get('/characters/comfyui/health', async (_req: Request, res: Response) => {
+    const health = await comfyuiJobs.getAdapter().checkHealth();
+    res.status(health.healthy ? 200 : 503).json(health);
+  });
+
+  // Approved Repository-Owned ComfyUI Workflow Templates
+  router.get('/characters/comfyui/workflows', (_req: Request, res: Response) => {
+    res.json({ workflows: listApprovedWorkflowTemplates() });
+  });
+
+  // Enqueue Async ComfyUI Image Generation Job (with ResourceCoordinator admission)
+  router.post('/characters/comfyui/jobs', (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        characterId: z.number().int().positive().nullable().optional(),
+        generationRequestId: z.string().max(128).optional(),
+        name: z.string().max(120).optional(),
+        templateId: z.string().max(80).optional(),
+        prompt: z.string().min(1).max(2000),
+        negativePrompt: z.string().max(2000).optional(),
+        width: z.number().int().optional(),
+        height: z.number().int().optional(),
+        seed: z.number().int().optional(),
+        randomizeSeed: z.boolean().optional(),
+        steps: z.number().int().optional(),
+        cfg: z.number().optional(),
+        samplerName: z.string().max(64).optional(),
+        scheduler: z.string().max(64).optional(),
+        identityConditioning: z
+          .object({
+            mode: z.enum(['NONE', 'IP_ADAPTER_PLUS_FACE_VIT_H']).optional(),
+            referenceImageFilename: z.string().max(160).optional(),
+            weight: z.number().optional(),
+          })
+          .optional(),
+        rawWorkflowJson: z.unknown().optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors[0].message, errorCode: 'INVALID_INPUT' });
+      }
+
+      const userId = uid(req);
+      if (parsed.data.characterId) {
+        const char = characterGen.getCharacterById(parsed.data.characterId, userId);
+        if (!char) {
+          return res.status(404).json({ error: 'Character not found', errorCode: 'INVALID_INPUT' });
+        }
+      }
+
+      if (parsed.data.identityConditioning?.referenceImageFilename) {
+        const refName = parsed.data.identityConditioning.referenceImageFilename.trim();
+        const otherCharRef = db
+          .prepare('SELECT ownerId FROM characters WHERE ownerId != ? AND referenceImage LIKE ?')
+          .get(userId, `%${refName}%`);
+        const otherJobRef = db
+          .prepare("SELECT ownerId FROM comfyui_jobs WHERE ownerId != ? AND outputFilename = ?")
+          .get(userId, refName);
+        if (otherCharRef || otherJobRef) {
+          return res.status(403).json({ error: 'Forbidden: reference image belongs to another user', errorCode: 'FORBIDDEN' });
+        }
+      }
+
+      const job = comfyuiJobs.enqueueJob(userId, parsed.data);
+      return res.status(202).json({ ok: true, job });
+    } catch (err: any) {
+      if (err instanceof ComfyUIAdapterError) {
+        return res.status(400).json({ error: err.message, errorCode: err.code, retryable: err.retryable });
+      }
+      return res.status(500).json({ error: err?.message || 'Failed to enqueue ComfyUI job', errorCode: 'INTERNAL_ERROR' });
+    }
+  });
+
+  // List ComfyUI Jobs for authenticated user (optionally filtered by characterId)
+  router.get('/characters/comfyui/jobs', (req: Request, res: Response) => {
+    const userId = uid(req);
+    const rawCharId = req.query.characterId ? Number(req.query.characterId) : undefined;
+    if (rawCharId !== undefined) {
+      if (!Number.isInteger(rawCharId) || rawCharId <= 0) {
+        return res.status(400).json({ error: 'Invalid characterId' });
+      }
+      const char = characterGen.getCharacterById(rawCharId, userId);
+      if (!char) {
+        return res.status(404).json({ error: 'Character not found' });
+      }
+    }
+    const jobs = comfyuiJobs.listJobs(userId, rawCharId, 20);
+    return res.json({ ok: true, jobs });
+  });
+
+  // Poll ComfyUI Job Status (genuine states: QUEUED, PREPARING, RUNNING, COMPLETED, FAILED, CANCELLED)
+  router.get('/characters/comfyui/jobs/:jobId', (req: Request, res: Response) => {
+    const userId = uid(req);
+    const job = comfyuiJobs.getJob(req.params.jobId, userId);
+    if (!job) {
+      return res.status(404).json({ error: 'ComfyUI job not found' });
+    }
+    return res.json({ ok: true, job });
+  });
+
+  // Cancel ComfyUI Job
+  router.post('/characters/comfyui/jobs/:jobId/cancel', async (req: Request, res: Response) => {
+    const userId = uid(req);
+    const job = await comfyuiJobs.cancelJob(req.params.jobId, userId);
+    if (!job) {
+      return res.status(404).json({ error: 'ComfyUI job not found' });
+    }
+    return res.json({ ok: true, job });
   });
 
   // Adopt a Dancer Archetype for Brand

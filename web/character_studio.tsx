@@ -191,6 +191,8 @@ export function CharactersStudio({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewMeta, setPreviewMeta] = useState<any | null>(null);
+  const [comfyJob, setComfyJob] = useState<any | null>(null);
+  const [cancellingComfyJob, setCancellingComfyJob] = useState(false);
   const [savingChar, setSavingChar] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
@@ -310,13 +312,147 @@ export function CharactersStudio({
         negativePrompt,
         seed,
       });
-      setPreviewUrl(res.previewImageUrl);
+      setPreviewUrl(res.previewImageUrl || res.portraitUrl);
       setPreviewMeta(res);
       setStatusBanner({ type: 'success', text: `Preview generated for "${name.trim()}" (Seed: ${res.seed}).` });
     } catch (err: any) {
       setPreviewError(err?.message || 'Portrait preview failed.');
     } finally {
       setPreviewLoading(false);
+    }
+  };
+
+  const pollComfyJobUntilTerminal = async (jobId: string) => {
+    setPreviewLoading(true);
+    let consecutiveNetErrors = 0;
+    let currentJob: any = null;
+
+    try {
+      while (true) {
+        try {
+          const pollRes = await api('GET', `/characters/comfyui/jobs/${encodeURIComponent(jobId)}`);
+          consecutiveNetErrors = 0;
+          currentJob = pollRes.job;
+          setComfyJob(currentJob);
+
+          if (!currentJob || (currentJob.state !== 'QUEUED' && currentJob.state !== 'PREPARING' && currentJob.state !== 'RUNNING')) {
+            break;
+          }
+        } catch (pollErr: any) {
+          consecutiveNetErrors += 1;
+          if (consecutiveNetErrors >= 5) {
+            setPreviewError(
+              `Network disconnection while polling ComfyUI job (${pollErr?.message || 'connection lost'}). Refresh or retry once reconnected.`
+            );
+            return;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 700));
+      }
+
+      try {
+        sessionStorage.removeItem('auravo_active_comfy_job');
+      } catch {}
+
+      if (currentJob?.state === 'COMPLETED' && currentJob.result) {
+        setPreviewUrl(currentJob.result.imageUrl);
+        setPreviewMeta(currentJob.result);
+        setStatusBanner({
+          type: 'success',
+          text: `ComfyUI job completed (v${currentJob.workflowVersion}, Seed: ${currentJob.result.seed}).`,
+        });
+      } else if (currentJob?.state === 'FAILED') {
+        setPreviewError(`${currentJob.errorCode || 'FAILED'}: ${currentJob.errorMessage || 'ComfyUI generation failed.'}`);
+      } else if (currentJob?.state === 'CANCELLED') {
+        setStatusBanner({
+          type: 'info',
+          text: `ComfyUI generation cancelled (${currentJob.workerInterruptionStatus || 'CANCELLED'}).`,
+        });
+      }
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  // Recover active ComfyUI job after browser refresh
+  useEffect(() => {
+    try {
+      const savedJobId = sessionStorage.getItem('auravo_active_comfy_job');
+      if (savedJobId) {
+        pollComfyJobUntilTerminal(savedJobId);
+      }
+    } catch {}
+  }, []);
+
+  // Load latest persisted ComfyUI job when reopening a character
+  useEffect(() => {
+    if (!selectedCharacterId) return;
+    let cancelled = false;
+    api('GET', `/characters/comfyui/jobs?characterId=${selectedCharacterId}`)
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.jobs) || res.jobs.length === 0) return;
+        const latest = res.jobs[0];
+        setComfyJob(latest);
+        if (latest.state === 'QUEUED' || latest.state === 'PREPARING' || latest.state === 'RUNNING') {
+          try { sessionStorage.setItem('auravo_active_comfy_job', latest.jobId); } catch {}
+          pollComfyJobUntilTerminal(latest.jobId);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedCharacterId]);
+
+  const handleGenerateComfyUIPortrait = async () => {
+    if (previewLoading) return;
+    if (!name.trim()) {
+      setPreviewError('Please enter a character name before starting a ComfyUI job.');
+      return;
+    }
+    setPreviewLoading(true);
+    setPreviewError(null);
+    setStatusBanner(null);
+    try {
+      const promptText = naturalDescription.trim()
+        ? `${naturalDescription.trim()}, ${visualPrompt}`
+        : `Portrait of ${name.trim()}, ${appearance}, wearing ${clothingStyle}. ${visualPrompt}`;
+
+      const generationRequestId = `ui_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const startRes = await api('POST', '/characters/comfyui/jobs', {
+        characterId: selectedCharacterId || undefined,
+        generationRequestId,
+        name: name.trim(),
+        templateId: 'sdxl_portrait_v1',
+        prompt: promptText,
+        negativePrompt,
+        width: 1024,
+        height: 1024,
+        seed,
+      });
+
+      const currentJob = startRes.job;
+      setComfyJob(currentJob);
+      try {
+        sessionStorage.setItem('auravo_active_comfy_job', currentJob.jobId);
+      } catch {}
+
+      await pollComfyJobUntilTerminal(currentJob.jobId);
+    } catch (err: any) {
+      setPreviewError(err?.message || 'Failed to start ComfyUI generation job.');
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleCancelComfyUIJob = async () => {
+    if (!comfyJob?.jobId || cancellingComfyJob) return;
+    setCancellingComfyJob(true);
+    try {
+      const res = await api('POST', `/characters/comfyui/jobs/${encodeURIComponent(comfyJob.jobId)}/cancel`, {});
+      if (res?.job) setComfyJob(res.job);
+      try { sessionStorage.removeItem('auravo_active_comfy_job'); } catch {}
+    } catch (err: any) {
+      setPreviewError(err?.message || 'Failed to cancel ComfyUI job.');
+    } finally {
+      setCancellingComfyJob(false);
     }
   };
 
@@ -738,6 +874,20 @@ export function CharactersStudio({
               {previewLoading ? 'Generating Preview...' : sdxlGate.allowed ? 'Generate SDXL Preview' : 'SDXL Preview Unavailable'}
             </button>
             <button
+              type="button"
+              className="btn btn-outline"
+              disabled={previewLoading || savingChar}
+              onClick={handleGenerateComfyUIPortrait}
+              title="Run validated ComfyUI workflow via ResourceCoordinator"
+              style={{
+                flex: 1,
+                minWidth: 160,
+                padding: '10px 14px',
+              }}
+            >
+              {previewLoading && comfyJob ? `ComfyUI: ${comfyJob.state}` : 'Generate via ComfyUI'}
+            </button>
+            <button
               type="submit"
               className="btn btn-gold"
               disabled={savingChar || previewLoading || !vectorGate.allowed}
@@ -746,6 +896,41 @@ export function CharactersStudio({
               {savingChar ? 'Saving...' : previewUrl ? 'Approve & Save Character' : 'Save Character (Vector)'}
             </button>
           </div>
+
+          {comfyJob && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: '10px 12px',
+                borderRadius: 8,
+                border: '1px solid #1e293b',
+                background: '#090d16',
+                fontSize: 12,
+                color: '#cbd5e1',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span>
+                  <b>ComfyUI Job State:</b> {comfyJob.state} — {comfyJob.stageDetail}
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {(comfyJob.state === 'QUEUED' || comfyJob.state === 'PREPARING' || comfyJob.state === 'RUNNING') && (
+                    <button type="button" className="btn btn-outline" disabled={cancellingComfyJob} onClick={handleCancelComfyUIJob} style={{ padding: '4px 8px', fontSize: 11 }}>
+                      {cancellingComfyJob ? 'Cancelling...' : 'Cancel'}
+                    </button>
+                  )}
+                  {(comfyJob.state === 'FAILED' || comfyJob.state === 'CANCELLED') && comfyJob.retryable && (
+                    <button type="button" className="btn btn-outline" onClick={handleGenerateComfyUIPortrait} style={{ padding: '4px 8px', fontSize: 11 }}>
+                      Retry
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div style={{ marginTop: 4, fontSize: 11, color: '#94a3b8' }}>
+                Template: {comfyJob.workflowTemplateId} (v{comfyJob.workflowVersion}) · SHA-256: {String(comfyJob.workflowSha256 || '').slice(0, 16)}…
+              </div>
+            </div>
+          )}
         </form>
 
         {/* Area B: Prominent Character Preview / Active Portrait */}

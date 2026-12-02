@@ -375,18 +375,16 @@ export function StudioWalkthroughModal({
           </button>
         </div>
 
-        {/* TAB 1: KAGGLE SETUP (RECOMMENDED) */}
+        {/* TAB 1: LEGACY KAGGLE FALLBACK (OPTIONAL) */}
         {activeTab === 'kaggle' && (
           <div>
-            <div style={{ background: '#0c233c', padding: '12px 16px', borderRadius: 8, marginBottom: 16, borderLeft: '4px solid #20beff' }}>
+            <div style={{ background: '#0c233c', padding: '12px 16px', borderRadius: 8, marginBottom: 16, borderLeft: '4px solid #f59e0b' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <b style={{ color: '#20beff', fontSize: 13 }}>💡 Why Kaggle is Recommended over Google Colab:</b>
-                <span className="badge" style={{ background: '#20beff22', color: '#38bdf8' }}>73GB Storage • 30h/week</span>
+                <b style={{ color: '#fbbf24', fontSize: 13 }}>⚠️ Legacy / Optional External T4 Fallback (Kaggle):</b>
+                <span className="badge" style={{ background: '#f59e0b22', color: '#fbbf24' }}>Legacy Prototype</span>
               </div>
               <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 6, lineHeight: 1.6 }}>
-                • <b>Huge 73GB Disk Space:</b> Eliminates Google Colab's "Disk full / No space left on device" errors when downloading 10GB diffusion models.<br />
-                • <b>Longer Sessions (up to 12 Hours):</b> Kaggle runs continuously without Colab's aggressive 30-minute idle disconnects.<br />
-                • <b>Dual T4 GPUs (T4 x2) or Tesla P100:</b> 100% Free ₹0 tier with 30 hours of free GPU per week.
+                Auravo Studio now runs local-first (Tier 1 FFmpeg rendering on 8 GB+ Macs, or loopback ComfyUI on 18 GB+ Apple Silicon). Only use this legacy Kaggle notebook if you intentionally want an external temporary T4 tunnel.
               </div>
             </div>
 
@@ -507,13 +505,13 @@ export function StudioWalkthroughModal({
           </div>
         )}
 
-        {/* TAB 2: COLAB SETUP */}
+        {/* TAB 2: LEGACY COLAB FALLBACK (OPTIONAL) */}
         {activeTab === 'colab' && (
           <div>
             <div style={{ background: '#131e36', padding: '12px 16px', borderRadius: 8, marginBottom: 16, borderLeft: '4px solid #f59e0b' }}>
-              <b style={{ color: '#fbbf24', fontSize: 13 }}>💡 Google Colab T4 GPU:</b>
+              <b style={{ color: '#fbbf24', fontSize: 13 }}>⚠️ Legacy / Optional Google Colab T4 Fallback:</b>
               <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 4 }}>
-                Google provides a 16GB T4 GPU. Note: If Colab throws "Out of disk space / storage full", switch to our Kaggle notebook which has 73GB disk storage!
+                Superseded by Auravo's local-first Tier 1 (FFmpeg) and Tier 2 (loopback ComfyUI) architecture. Retain only for legacy external tunnel experiments.
               </div>
             </div>
 

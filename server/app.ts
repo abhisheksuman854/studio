@@ -95,6 +95,7 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
     const hasCharTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='characters'").get();
     const hasAnimTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_animations'").get();
     const hasVideoTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_videos'").get();
+    const hasComfyJobsTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='comfyui_jobs'").get();
 
     let belongsToOtherUser = false;
     if (hasCharTable) {
@@ -108,6 +109,10 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
     if (!belongsToOtherUser && hasVideoTable) {
       const otherVid = db.prepare('SELECT ownerId FROM character_videos WHERE ownerId != ? AND (videoUrl LIKE ? OR thumbnailUrl LIKE ?)').get(userId, `%${filename}%`, `%${filename}%`);
       if (otherVid) belongsToOtherUser = true;
+    }
+    if (!belongsToOtherUser && hasComfyJobsTable) {
+      const otherComfy = db.prepare('SELECT ownerId FROM comfyui_jobs WHERE ownerId != ? AND outputFilename = ?').get(userId, filename);
+      if (otherComfy) belongsToOtherUser = true;
     }
 
     if (belongsToOtherUser) {
