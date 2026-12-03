@@ -99,6 +99,8 @@ export const AdaptiveProjectMetadataSchema = z
   .object({
     portableProjectId: z.string().min(8).max(80).optional(),
     lastImportedSourceRevision: z.number().int().min(1).nullable().optional(),
+    lastImportedBaseLocalRevision: z.number().int().min(1).nullable().optional(),
+    lastImportedSourcePackageId: z.string().max(80).nullable().optional(),
     revision: z.number().int().min(1).optional(),
     storyBrief: z.string().max(8000).default(''),
     script: z.string().max(25000).default(''),
@@ -887,12 +889,23 @@ function verifyV2EmbeddedAssets(pkg: PortableProjectPackageV2): Map<string, Buff
     dataByPkgPath.set(item.packagePath, item.data);
   }
 
+  const seenLogicalIds = new Set<string>();
+  const seenManifestPkgPaths = new Set<string>();
   let totalDecodedBytes = 0;
   for (const entry of pkg.assetManifest) {
+    if (seenLogicalIds.has(entry.logicalId)) {
+      throw new Error(`Duplicate logicalId in assetManifest: ${entry.logicalId}`);
+    }
+    seenLogicalIds.add(entry.logicalId);
+
     if (entry.classification !== 'EMBEDDED') continue;
     if (!entry.packagePath || !dataByPkgPath.has(entry.packagePath)) {
       throw new Error(`Embedded asset missing payload for ${entry.logicalId}`);
     }
+    if (seenManifestPkgPaths.has(entry.packagePath)) {
+      throw new Error(`Duplicate packagePath reference in assetManifest: ${entry.packagePath}`);
+    }
+    seenManifestPkgPaths.add(entry.packagePath);
     const buf = Buffer.from(dataByPkgPath.get(entry.packagePath)!, 'base64');
     if (buf.length > MAX_SINGLE_EMBEDDED_ASSET_BYTES) {
       throw new Error(`Embedded asset ${entry.logicalId} exceeds max asset byte limit`);
@@ -921,7 +934,15 @@ function findExistingByPortableId(
   db: DB,
   ownerId: number,
   portableProjectId: string | null
-): { id: number; name: string; revision: number; lastImportedSourceRevision: number | null; updatedAt: string } | null {
+): {
+  id: number;
+  name: string;
+  revision: number;
+  lastImportedSourceRevision: number | null;
+  lastImportedBaseLocalRevision: number | null;
+  lastImportedSourcePackageId: string | null;
+  updatedAt: string;
+} | null {
   if (!portableProjectId) return null;
   const rows = db
     .prepare('SELECT id, name, metadata, updatedAt FROM projects WHERE ownerId = ? ORDER BY id DESC')
@@ -936,6 +957,10 @@ function findExistingByPortableId(
           revision: typeof m.revision === 'number' ? m.revision : 1,
           lastImportedSourceRevision:
             typeof m.lastImportedSourceRevision === 'number' ? m.lastImportedSourceRevision : null,
+          lastImportedBaseLocalRevision:
+            typeof m.lastImportedBaseLocalRevision === 'number' ? m.lastImportedBaseLocalRevision : null,
+          lastImportedSourcePackageId:
+            typeof m.lastImportedSourcePackageId === 'string' ? m.lastImportedSourcePackageId : null,
           updatedAt: String(r.updatedAt || ''),
         };
       }
@@ -944,6 +969,40 @@ function findExistingByPortableId(
     }
   }
   return null;
+}
+
+function classifyCrossDeviceRevision(
+  existing: ReturnType<typeof findExistingByPortableId>,
+  pkg: { exportRevision: number; sourcePackageId: string }
+): PackageInspectionReport['duplicateStatus'] {
+  if (!existing) return 'NEW_PROJECT';
+  const baseLocalRev = existing.lastImportedBaseLocalRevision ?? 1;
+  const hasLocalEdits =
+    existing.lastImportedSourceRevision !== null
+      ? existing.revision > baseLocalRev
+      : existing.revision > 1;
+  if (hasLocalEdits) {
+    return 'CONFLICT_LOCAL_EDITS';
+  }
+  if (
+    existing.lastImportedSourcePackageId === pkg.sourcePackageId ||
+    existing.lastImportedSourceRevision === pkg.exportRevision
+  ) {
+    return 'SAME_REVISION';
+  }
+  if (
+    existing.lastImportedSourceRevision !== null &&
+    pkg.exportRevision > existing.lastImportedSourceRevision
+  ) {
+    return 'NEWER_INCOMING';
+  }
+  if (
+    existing.lastImportedSourceRevision === null &&
+    pkg.exportRevision > existing.revision
+  ) {
+    return 'NEWER_INCOMING';
+  }
+  return 'CONFLICT_LOCAL_EDITS';
 }
 
 export function inspectPortableProjectPackage(
@@ -966,18 +1025,7 @@ export function inspectPortableProjectPackage(
     }
 
     const existing = findExistingByPortableId(db, ownerId, pkg.portableProjectId);
-    let duplicateStatus: PackageInspectionReport['duplicateStatus'] = 'NEW_PROJECT';
-    if (existing) {
-      if (existing.lastImportedSourceRevision === pkg.exportRevision && existing.revision === pkg.exportRevision) {
-        duplicateStatus = 'SAME_REVISION';
-      } else if (existing.lastImportedSourceRevision !== null && existing.revision > existing.lastImportedSourceRevision) {
-        duplicateStatus = 'CONFLICT_LOCAL_EDITS';
-      } else if (pkg.exportRevision > existing.revision) {
-        duplicateStatus = 'NEWER_INCOMING';
-      } else {
-        duplicateStatus = 'CONFLICT_LOCAL_EDITS';
-      }
-    }
+    const duplicateStatus = classifyCrossDeviceRevision(existing, pkg);
 
     const hasScript = Boolean(
       (pkg.project.metadata.narration as any)?.approvedScript ||
@@ -1118,18 +1166,7 @@ export function importPortableProjectPackageV2(
   }
 
   const existing = findExistingByPortableId(db, ownerId, pkg.portableProjectId);
-  let duplicateStatus: PackageInspectionReport['duplicateStatus'] = 'NEW_PROJECT';
-  if (existing) {
-    if (existing.lastImportedSourceRevision === pkg.exportRevision && existing.revision === pkg.exportRevision) {
-      duplicateStatus = 'SAME_REVISION';
-    } else if (existing.lastImportedSourceRevision !== null && existing.revision > existing.lastImportedSourceRevision) {
-      duplicateStatus = 'CONFLICT_LOCAL_EDITS';
-    } else if (pkg.exportRevision > existing.revision) {
-      duplicateStatus = 'NEWER_INCOMING';
-    } else {
-      duplicateStatus = 'CONFLICT_LOCAL_EDITS';
-    }
-  }
+  const duplicateStatus = classifyCrossDeviceRevision(existing, pkg);
 
   const conflictResolution = options?.conflictResolution ?? 'import_as_new';
   if (existing && conflictResolution === 'abort_on_conflict') {
@@ -1147,6 +1184,7 @@ export function importPortableProjectPackageV2(
 
   const logicalToNewMediaUrl = new Map<string, string>();
   const logicalToNewRelPath = new Map<string, string>();
+  const movedFiles: string[] = [];
   let extractedAssetCount = 0;
 
   try {
@@ -1178,6 +1216,7 @@ export function importPortableProjectPackageV2(
       fs.mkdirSync(targetBaseAbs, { recursive: true });
       for (const f of stagedFiles) {
         fs.renameSync(f.tmpPath, f.finalAbs);
+        movedFiles.push(f.finalAbs);
         extractedAssetCount++;
       }
     }
@@ -1190,11 +1229,14 @@ export function importPortableProjectPackageV2(
     );
     const reassessed = reassessDeferredTasks(pkg.project.metadata.pendingGenerations, readiness, hasScript);
 
+    const nextLocalRev = conflictResolution === 'update_existing' && existing ? existing.revision + 1 : 1;
     const importedMeta: any = {
       ...pkg.project.metadata,
       portableProjectId: targetPortableId,
-      revision: conflictResolution === 'update_existing' && existing ? existing.revision + 1 : 1,
+      revision: nextLocalRev,
       lastImportedSourceRevision: pkg.exportRevision,
+      lastImportedBaseLocalRevision: nextLocalRev,
+      lastImportedSourcePackageId: pkg.sourcePackageId,
       pendingGenerations: reassessed.tasks.map(({ readinessReason: _r, eligibleOnThisDevice: _e, ...rest }) => rest),
     };
 
@@ -1291,6 +1333,13 @@ export function importPortableProjectPackageV2(
       extractedAssetCount,
       duplicateStatus,
     };
+  } catch (err) {
+    for (const moved of movedFiles) {
+      try {
+        if (fs.existsSync(moved)) fs.unlinkSync(moved);
+      } catch {}
+    }
+    throw err;
   } finally {
     try {
       fs.rmSync(stagingDir, { recursive: true, force: true });
