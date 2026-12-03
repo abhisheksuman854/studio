@@ -1,0 +1,145 @@
+{
+  "benchmark": "qwen2.5:1.5b_sequential",
+  "timestamp": "2026-12-02T16:41:33.197Z",
+  "baseline": {
+    "rssMB": 24.64,
+    "ollamaPs": []
+  },
+  "tasks": [
+    {
+      "id": "en_1_character_prompt",
+      "label": "English Content 1: Character Visual Direction",
+      "memBefore": {
+        "rssMB": 24.64,
+        "ollamaPs": []
+      },
+      "memAfter": {
+        "rssMB": 1224.73,
+        "ollamaPs": [
+          "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+        ]
+      },
+      "ttftMs": 1260.6,
+      "totalMs": 2570,
+      "loadDurationMs": 1123.2,
+      "promptEvalCount": 77,
+      "evalCount": 126,
+      "tokensPerSec": 98.91,
+      "outputLengthChars": 612,
+      "outputPreview": "Aria Dev, adorned in the opulence of her finest sapphire silk attire, stands tall on a gleaming wooden stage bathed in warm, golden light. The intricate embroidery of her saree dances under the spotlight, casting subtle shadows that highlight her grace and poise. Her posture is poised, yet relaxed, as if she has been perfectly balanced since birth. The audience watches with rapt attention, their eyes drawn to every movement and the delicate elegance of her movements. The stage itself seems alive, pulsing with life beneath the soft glow, creating a visual tapestry that envelops the performer in its beauty."
+    },
+    {
+      "id": "en_2_reel_hook",
+      "label": "English Content 2: 9:16 Vertical Reel Hook & Voiceover",
+      "memBefore": {
+        "rssMB": 1224.73,
+        "ollamaPs": [
+          "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+        ]
+      },
+      "memAfter": {
+        "rssMB": 1228.91,
+        "ollamaPs": [
+          "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+        ]
+      },
+      "ttftMs": 148.9,
+      "totalMs": 275.3,
+      "loadDurationMs": 88.2,
+      "promptEvalCount": 72,
+      "evalCount": 13,
+      "tokensPerSec": 106.68,
+      "outputLengthChars": 48,
+      "outputPreview": "\"Whispers of the past... echoes in our present.\""
+    },
+    {
+      "id": "en_3_title_variants",
+      "label": "English Content 3: Three Ranked Episode Titles",
+      "memBefore": {
+        "rssMB": 1228.91,
+        "ollamaPs": [
+          "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+        ]
+      },
+      "memAfter": {
+        "rssMB": 1230.95,
+        "ollamaPs": [
+          "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+        ]
+      },
+      "ttftMs": 141,
+      "totalMs": 1631.3,
+      "loadDurationMs": 82.3,
+      "promptEvalCount": 68,
+      "evalCount": 143,
+      "tokensPerSec": 99.4,
+      "outputLengthChars": 593,
+      "outputPreview": "1.\n**Episode 1: \"The Throne's Dance\"**\n- **Hook Premise:** As the grand ball opens with a majestic entrance of the monarchs, dancers twirl in patterns that symbolize power and authority.\n\n2.\n**Episode 2: \"Royal Court Revelry\"**\n- **Hook Premise:** Dancers bring life to the royal court with lively dances that reflect the joy of celebration and social interaction among nobles.\n\n3.\n**Episode 3: \"The Royal Ballet's Rendezvous\"**\n- **Hook Premise:** The climax of the evening features a grand pas de deux between two royals, showcasing their grace and elegance as they twirl in perfect harmony."
+    },
+    {
+      "id": "en_4_structured_json",
+      "label": "Structured Narration JSON (3-scene campaign)",
+      "memBefore": {
+        "rssMB": 1230.95,
+        "ollamaPs": [
+          "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+        ]
+      },
+      "memAfter": {
+        "rssMB": 1280.14,
+        "ollamaPs": [
+          "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+        ]
+      },
+      "ttftMs": 205.6,
+      "totalMs": 4274.6,
+      "loadDurationMs": 88.7,
+      "promptEvalCount": 127,
+      "evalCount": 211,
+      "tokensPerSec": 97.17,
+      "outputLengthChars": 944,
+      "outputPreview": "{\n    \"title\": \"Aria Dev Royal Stage Performance Campaign\",\n    \"scenes\": [\n        {\n            \"sceneIndex\": 1,\n            \"phase\": \"Hook\",\n            \"durationSec\": 3,\n            \"narration\": \"Experience the magic of Aria Dev Royal with this captivating stage performance campaign.\",\n            \"cameraPreset\": \"push_in\"\n        },\n        {\n            \"sceneIndex\": 2,\n            \"phase\": \"Rising\",\n            \"durationSec\": 4,\n            \"narration\": \"From the grand entrance to the dramatic finale, every moment is designed for an unforgettable experience.\",\n            \"cameraPreset\": \"pan_right\"\n        },\n        {\n            \"sceneIndex\": 3,\n            \"phase\": \"Resolution\",\n            \"durationSec\": 2,\n            \"narration\": \"The final moments of this campaign are filled with excitement and anticipation, leaving a lasting impression on your audience.\",\n            \"cameraPreset\": \"subtle_float\"\n        }\n    ]\n}"
+    },
+    {
+      "id": "bn_5_bengali_understanding_narration",
+      "label": "Bengali Understanding & Short Narration",
+      "memBefore": {
+        "rssMB": 1280.14,
+        "ollamaPs": [
+          "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+        ]
+      },
+      "memAfter": {
+        "rssMB": 1283.88,
+        "ollamaPs": [
+          "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+        ]
+      },
+      "ttftMs": 207.8,
+      "totalMs": 12721.8,
+      "loadDurationMs": 56.2,
+      "promptEvalCount": 213,
+      "evalCount": 1186,
+      "tokensPerSec": 97.56,
+      "outputLengthChars": 1315,
+      "outputPreview": "আরিয়া দেব: একজন ধ্রুপদী মঞ্চনৃত্যশিল্পী\n\n1. আরিয়া দেব বাংলায় সমস্ত ছোট বাক্যে একটি অনুচ্ছেদ (narrative) লিখতে পারে। এই অনুচ্ছেদ আরিয়া দেবের মূল ভাবার্থ (meaning) ও সমস্ত কথা উল্লেখ করতে পারে।\n\n2. আরিয়া দেব একজন ধ্রুপদী মঞ্চনৃত্যশিল্পী ছিলেন। তিনি বাংলায় সমস্ত অধ্যাপকদের কাছে আবার একটি ছোট বাক্য (narrative) লিখতে পারেন। এই অনুচ্ছেদ তিনি সমস্ত দেশের মঞ্চনৃত্যশিল্পীদের কাছে আবার বলতে পারেন।\n\n3. আরিয়া দেব একজন ধ্রুপদী মঞ্চনৃত্যশিল্পী ছিলেন। তিনি বাংলায় সমস্ত অধ্যাপকদের কাছে আবার একটি ছোট বাক্য (narrative) লিখতে পারেন। এই অনুচ্ছেদ তিনি সমস্ত দেশের মঞ্চনৃত্যশিল্পীদের কাছে আবার বলতে পারেন।\n\nইংরেজিতে ১টি বাক্যে:\n\n\"Arindam Deb was a renowned Mancrithy sculptor in Bangladesh. He wrote small narratives for all the sculptors around him.\"\n\nবাংলা ভাষায় এই অনুচ্ছেদটি বিশ্লেষণ করতে হবে:\n\n\"আরিয়া দেব\" (Arindam Deb) - একজন ধ্রুপদী মঞ্চনৃত্যশিল্পী\n\n\"মঞ্চনৃত্যশিল্পী\" (Mancrithy sculptor) - একজন বাংলা ধ্রুপদী মঞ্চনৃত্যশিল্পী\n\n\"সমস্ত ছোট বাক্যে\" (narrative) - একটি অনুচ্ছেদের নাম\n\n\"সমস্ত দেশের\" (around him) - সমস্ত দেশের মঞ্চনৃত্যশিল্পীদের কাছে\n\n\"একটি অনুচ্ছেদ\" (narrative) - একটি অনুচ্ছেদ নাম\n\n\"সমস্ত দেশের মঞ্চনৃত্যশিল্পীদের কাছে আবার বলতে পারেন\" (around him) - সমস্ত দেশের মঞ্চনৃত্যশিল্পীদের কাছে বলা\n\n\"সমস্ত দেশের মঞ্চনৃত্যশিল্পীদের কাছে আবার বলতে পারেন\" (around him) - সমস্ত দেশের মঞ্চনৃত্যশিল্পীদের কাছে বলা"
+    }
+  ],
+  "timeoutResult": {
+    "aborted": true,
+    "errorName": "TimeoutError",
+    "elapsedMs": 17.2
+  },
+  "unload": {
+    "memBeforeUnload": {
+      "rssMB": 1283.88,
+      "ollamaPs": [
+        "qwen2.5:1.5b    65ec06548149    1.4 GB    100% GPU     4096       4 minutes from now"
+      ]
+    },
+    "memAfterUnload": {
+      "rssMB": 116.27,
+      "ollamaPs": []
+    }
+  }
+}

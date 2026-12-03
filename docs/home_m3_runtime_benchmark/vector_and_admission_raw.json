@@ -1,0 +1,210 @@
+{
+  "timestamp": "2026-12-02T16:42:44.009Z",
+  "vectorRetrieval": {
+    "benchmarks": [
+      {
+        "name": "relevant_choreography",
+        "query": "kathak chakkar silk pirouette",
+        "userId": 1,
+        "avgMs": 0.0687,
+        "maxMs": 0.3306,
+        "hitCount": 4,
+        "topHits": [
+          {
+            "title": "Kathak Chakkars (High-Speed Pirouettes)",
+            "score": 12,
+            "ownerId": null,
+            "isSystemDefault": true,
+            "matchedTokens": [
+              "kathak",
+              "chakkar",
+              "silk",
+              "pirouette"
+            ]
+          },
+          {
+            "title": "Alapadma Mudra (Blooming Lotus)",
+            "score": 3,
+            "ownerId": null,
+            "isSystemDefault": true,
+            "matchedTokens": [
+              "kathak"
+            ]
+          },
+          {
+            "title": "Attire & Fabric Stability Directive",
+            "score": 3,
+            "ownerId": null,
+            "isSystemDefault": true,
+            "matchedTokens": [
+              "silk"
+            ]
+          },
+          {
+            "title": "Tenant1 Sapphire Stage Keyframe Rule",
+            "score": 1,
+            "ownerId": 1,
+            "isSystemDefault": false,
+            "matchedTokens": [
+              "silk"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "relevant_tenant1_private",
+        "query": "aria sapphire gold zari stage cue",
+        "userId": 1,
+        "avgMs": 0.0705,
+        "maxMs": 0.3641,
+        "hitCount": 4,
+        "topHits": [
+          {
+            "title": "Tenant1 Sapphire Stage Keyframe Rule",
+            "score": 13,
+            "ownerId": 1,
+            "isSystemDefault": false,
+            "matchedTokens": [
+              "aria",
+              "sapphire",
+              "gold",
+              "zari",
+              "stage"
+            ]
+          },
+          {
+            "title": "Attire & Fabric Stability Directive",
+            "score": 2,
+            "ownerId": null,
+            "isSystemDefault": true,
+            "matchedTokens": [
+              "sapphire",
+              "gold"
+            ]
+          },
+          {
+            "title": "Flamenco Zapateado (Syncopated Footwork)",
+            "score": 1,
+            "ownerId": null,
+            "isSystemDefault": true,
+            "matchedTokens": [
+              "stage"
+            ]
+          },
+          {
+            "title": "The Silhouette-to-Spotlight Reveal",
+            "score": 1,
+            "ownerId": null,
+            "isSystemDefault": true,
+            "matchedTokens": [
+              "gold"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "irrelevant_quantum",
+        "query": "quantum computing superconducting qubit cryostat dilution refrigerator",
+        "userId": 1,
+        "avgMs": 0.0515,
+        "maxMs": 0.0607,
+        "hitCount": 0,
+        "topHits": []
+      },
+      {
+        "name": "irrelevant_finance",
+        "query": "commercial mortgage amortization depreciation schedule",
+        "userId": 1,
+        "avgMs": 0.0494,
+        "maxMs": 0.0547,
+        "hitCount": 0,
+        "topHits": []
+      },
+      {
+        "name": "cross_tenant_blocked_u1_query_u2",
+        "query": "cyberpulse ultraviolet exclusive_token_u2",
+        "userId": 1,
+        "avgMs": 0.0583,
+        "maxMs": 0.098,
+        "hitCount": 1,
+        "topHits": [
+          {
+            "title": "Facial Token Anchor Hierarchy",
+            "score": 3,
+            "ownerId": null,
+            "isSystemDefault": true,
+            "matchedTokens": [
+              "token"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "cross_tenant_allowed_u2_own",
+        "query": "cyberpulse ultraviolet exclusive_token_u2",
+        "userId": 2,
+        "avgMs": 0.0601,
+        "maxMs": 0.2749,
+        "hitCount": 2,
+        "topHits": [
+          {
+            "title": "Tenant2 Confidential Neon Formula",
+            "score": 12,
+            "ownerId": 2,
+            "isSystemDefault": false,
+            "matchedTokens": [
+              "cyberpulse",
+              "ultraviolet",
+              "exclusive",
+              "token"
+            ]
+          },
+          {
+            "title": "Facial Token Anchor Hierarchy",
+            "score": 3,
+            "ownerId": null,
+            "isSystemDefault": true,
+            "matchedTokens": [
+              "token"
+            ]
+          }
+        ]
+      }
+    ],
+    "irrelevantPromptCitations": [],
+    "irrelevantModifiedPrompt": false,
+    "relevantPromptCitations": [
+      "Tenant1 Sapphire Stage Keyframe Rule",
+      "Flamenco Zapateado (Syncopated Footwork)",
+      "Attire & Fabric Stability Directive"
+    ]
+  },
+  "resourceAdmission": {
+    "liveMetrics": {
+      "totalRamMB": 18432,
+      "availableRamMB": 5889,
+      "freeDiskGB": 140.01,
+      "sdxlRequiredHeadroomMB": 7936,
+      "videoComposeRequiredHeadroomMB": 896
+    },
+    "exclusiveSerialVerified": true,
+    "serializationEvents": [
+      "A_start",
+      "A_end",
+      "B_start",
+      "B_end"
+    ],
+    "sdxlLowHeadroomSimulation": {
+      "rejected": true,
+      "isResourceAdmissionError": true,
+      "code": "TEMPORARY_RESOURCE_PRESSURE",
+      "retryable": true,
+      "message": "Insufficient available memory for SDXL: need ~7936 MB, ~5894 MB available."
+    },
+    "sdxlLiveHeadroomCheck": {
+      "admitted": false,
+      "code": "TEMPORARY_RESOURCE_PRESSURE",
+      "message": "Insufficient available memory for SDXL: need ~7936 MB, ~5889 MB available."
+    }
+  }
+}
