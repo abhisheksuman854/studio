@@ -110,13 +110,16 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
     }
   });
 
-  // Secure, authenticated media asset serving with tenant isolation & directory traversal prevention
-  const handleSecureMediaAsset = (req: Request, res: Response) => {
+  const resolveSessionUserId = (req: Request): number | null => {
     const t = /(?:^|; )sid=([a-f0-9]+)/.exec(req.headers.cookie ?? '')?.[1];
     const s = t && (db.prepare('SELECT userId FROM sessions WHERE tokenHash=? AND expiresAt>?').get(hash(t), Date.now()) as { userId: number } | undefined);
-    if (!s) return res.status(401).json({ error: 'unauthorized: sign in required to access media assets' });
+    return s ? s.userId : null;
+  };
 
-    const userId = s.userId;
+  // Secure, authenticated media asset serving with tenant isolation & directory traversal prevention
+  const handleSecureMediaAsset = (req: Request, res: Response) => {
+    const userId = resolveSessionUserId(req);
+    if (!userId) return res.status(401).json({ error: 'unauthorized: sign in required to access media assets' });
     const folder = req.params.folder;
     const filename = req.params.filename;
 
@@ -174,6 +177,59 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
     res.sendFile(safePath);
   };
 
+  // Secure, authenticated imported-media serving scoped to /imports/<ownerId>/<portableProjectId>/<filename>
+  const handleSecureImportedMediaAsset = (req: Request, res: Response) => {
+    const userId = resolveSessionUserId(req);
+    if (!userId) return res.status(401).json({ error: 'unauthorized: sign in required to access media assets' });
+
+    const ownerParam = req.params.ownerId;
+    const portableProjectId = req.params.portableProjectId;
+    const filename = req.params.filename;
+
+    if (
+      !ownerParam ||
+      !portableProjectId ||
+      !filename ||
+      !/^\d+$/.test(ownerParam) ||
+      !/^[a-zA-Z0-9_-]+$/.test(portableProjectId) ||
+      !/^[a-zA-Z0-9_.-]+$/.test(filename) ||
+      filename === '.' ||
+      filename === '..' ||
+      filename.includes('..')
+    ) {
+      return res.status(400).json({ error: 'invalid asset path' });
+    }
+
+    // Tenant isolation checked before filesystem probing to prevent existence leaks
+    if (Number(ownerParam) !== userId) {
+      return res.status(403).json({ error: 'forbidden: asset belongs to another user' });
+    }
+
+    const importsRoot = path.resolve('./data/storage/imports', String(userId));
+    const candidatePath = path.resolve(importsRoot, portableProjectId, filename);
+    if (!candidatePath.startsWith(importsRoot + path.sep)) {
+      return res.status(403).json({ error: 'access denied: path outside storage root' });
+    }
+
+    if (!fs.existsSync(importsRoot) || !fs.existsSync(candidatePath)) {
+      return res.status(404).json({ error: 'asset not found' });
+    }
+
+    const realImportsRoot = fs.realpathSync(importsRoot);
+    const lstat = fs.lstatSync(candidatePath);
+    if (lstat.isSymbolicLink() || !lstat.isFile()) {
+      return res.status(403).json({ error: 'access denied: invalid asset file' });
+    }
+    const realPath = fs.realpathSync(candidatePath);
+    if (!realPath.startsWith(realImportsRoot + path.sep)) {
+      return res.status(403).json({ error: 'access denied: path outside storage root' });
+    }
+
+    res.sendFile(realPath);
+  };
+
+  app.get('/api/media/imports/:ownerId/:portableProjectId/:filename', handleSecureImportedMediaAsset);
+  app.get('/storage/imports/:ownerId/:portableProjectId/:filename', handleSecureImportedMediaAsset);
   app.get('/api/media/:folder/:filename', handleSecureMediaAsset);
   app.get('/storage/:folder/:filename', handleSecureMediaAsset);
 
