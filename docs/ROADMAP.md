@@ -14,7 +14,7 @@
    - Structured multi-scene storyboard editor bridging Story, Character, and Video Studios.
 6. **Shared Character & Asset Workflows (`Sprint 7.x` — Planned):**
    - Seamless character/asset reuse across Story, Motion, and Video pipelines.
-7. **Project Portability & Deferred Generation (`Sprint 7.x` — Planned):**
-   - Author lightweight projects on 8 GB laptops and defer Tier 2 ComfyUI/video rendering to 18 GB+ machines.
+7. **Project Portability & Deferred Generation (`Sprint 7.4` — Implemented on Office Mac; Home-Mac transfer pending):**
+   - Author lightweight projects on 8 GB laptops, export `auravo.project.package/v2` packages with embedded assets and deferred task manifests, and resume eligible work on 18 GB+ machines.
 8. **Adaptive Video Production (`Sprint 7.x+` — Planned):**
    - Extend Video Studio with adaptive rendering presets while preserving Tier 1 FFmpeg reliability.

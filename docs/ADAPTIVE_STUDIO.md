@@ -1,15 +1,15 @@
-# Auravo Studio — Adaptive Studio Architecture (Proposed — Sprint 7.0+)
+# Auravo Studio — Adaptive Studio Architecture (Sprint 7.0 / 7.0.1)
 
-> **Status:** **PROPOSED / NOT YET IMPLEMENTED.** Adaptive Studio is the approved next product architecture, designed to preserve the strict `$0.00` policy across both constrained (8 GB M1) and workstation (18 GB+ M3 Pro) hardware.
+> **Status:** **FOUNDATION IMPLEMENTED.** Capability-driven profile selection, independent 8-operation readiness planning, and the `auravo.project.package/v1` portability contract are implemented and verified. Cross-device remote worker execution remains future work.
 
-## 1. Execution Profiles
+## 1. Execution Profiles (Capability-Driven)
 
-| Profile | Target Hardware | Enabled Capabilities |
+| Profile | Capability Criteria | Enabled Capabilities |
 | :--- | :--- | :--- |
-| **Essential** | `< 8 GB` RAM / minimal host | Project management, Character Library, Vector fallback, FFmpeg Tier 1 export |
-| **Lightweight** | `8 GB` Apple Silicon (Office M1) | Essential + lightweight Ollama story/beat planning (when disk/RAM permit), deferred heavy media queues |
-| **Balanced** | `16–18 GB` Apple Silicon (Home M3 Pro) | Lightweight + serialized ComfyUI SDXL portrait generation & local TTS (`ResourceCoordinator` exclusive lock) |
-| **Advanced** | `32 GB+` Apple Silicon / local GPU | Higher-throughput local diffusion and optional local-network rendering |
+| **Essential** | Baseline host (no AI/media deps required) | Story/script/character/scene/shot/subtitle editing; save/export gated on writable storage (`>= 50 MB` free) |
+| **Lightweight** | `Essential` + Ollama (with installed model) OR Piper TTS + `>= 1 GB` free disk | Essential + available lightweight narration script or offline Piper voice synthesis |
+| **Balanced** | Verified ComfyUI/SDXL (`AVAILABLE`) + `>= 1 GB` free disk + Ollama/Piper/FFmpeg | Lightweight + local SDXL portrait generation & full video export (`ResourceCoordinator` exclusive lock) |
+| **Advanced** | Verified SDXL + Ollama + Piper + Video Export + `>= 1 GB` free disk + healthy memory headroom | All local creative workflows verified and ready simultaneously (serialized by `ResourceCoordinator`) |
 
 ## 2. Planned Capabilities
 

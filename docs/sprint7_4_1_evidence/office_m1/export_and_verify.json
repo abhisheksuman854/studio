@@ -1,0 +1,87 @@
+{
+  "outFilename": "aria-dev-royal-stage-performance-campaign-v2.auravo-pkg.json.gz",
+  "outPath": "/Users/abhisheksuman/Documents/Auravo-Transfer/aria-dev-royal-stage-performance-campaign-v2.auravo-pkg.json.gz",
+  "fileSizeBytes": 405102,
+  "pkgSha256": "ccb482612d5fcf775ad870a7978321c7db26652d816e2df4e5b8c342c3277883",
+  "packageFormat": "auravo.project.package/v2",
+  "schemaVersion": "2.0.0",
+  "portableProjectId": "91a05215-2cc6-4803-ac8b-66555946884b",
+  "exportRevision": 1,
+  "sourceProfile": "LIGHTWEIGHT",
+  "assetManifest": [
+    {
+      "logicalId": "images/char_aria_dev_1794907355086.png",
+      "assetType": "IMAGE",
+      "classification": "EMBEDDED",
+      "mimeType": "image/png",
+      "originalFilename": "char_aria_dev_1794907355086.png",
+      "packagePath": "assets/image/1_char_aria_dev_1794907355086.png",
+      "byteSize": 432559,
+      "sha256": "0379719c8f7f423ff2d7b671a46c7a1d8f45757b2f2ccf46ebd24d99aeffe7a9",
+      "label": "Character Portrait: Aria Dev"
+    }
+  ],
+  "embeddedAssetCount": 1,
+  "inspection": {
+    "ok": true,
+    "inspection": {
+      "packageFormat": "auravo.project.package/v2",
+      "schemaVersion": "2.0.0",
+      "portableProjectId": "91a05215-2cc6-4803-ac8b-66555946884b",
+      "exportRevision": 1,
+      "exportedAt": "2026-12-02T11:52:18.637Z",
+      "sourceProfile": "LIGHTWEIGHT",
+      "projectSummary": {
+        "name": "Aria Dev — Royal Stage Performance Campaign",
+        "description": "Unified multi-platform production campaign linking Character, Kinematic Motion, and Broadcast Video.",
+        "language": "en",
+        "targetDurationSec": 60,
+        "sceneCount": 0,
+        "characterCount": 1,
+        "hasScript": false
+      },
+      "assetSummary": {
+        "total": 1,
+        "embedded": 1,
+        "logicalReference": 0,
+        "missing": 0,
+        "unsupported": 0,
+        "checksumVerified": true
+      },
+      "duplicateStatus": "NEW_PROJECT",
+      "existingProject": null,
+      "deferredTasksSummary": {
+        "total": 0,
+        "eligibleCount": 0,
+        "blockedCount": 0,
+        "completedCount": 0,
+        "tasks": []
+      }
+    },
+    "destinationReadiness": {
+      "activeProfile": "LIGHTWEIGHT",
+      "piperAvailable": true,
+      "comfyuiSdxlReady": false,
+      "ffmpegAvailable": true,
+      "hasMediaDiskSpace": true
+    }
+  },
+  "isolatedImportTest": {
+    "ok": true,
+    "projectId": 1,
+    "portableProjectId": "91a05215-2cc6-4803-ac8b-66555946884b",
+    "name": "Aria Dev — Royal Stage Performance Campaign",
+    "pendingCount": 0,
+    "eligibleCount": 0,
+    "blockedCount": 0,
+    "missingAssets": [],
+    "extractedAssetCount": 1,
+    "duplicateStatus": "NEW_PROJECT",
+    "destinationProfile": "LIGHTWEIGHT"
+  },
+  "securityChecks": {
+    "leakedHostPaths": false,
+    "leakedSecrets": false,
+    "checksumVerified": true
+  }
+}

@@ -1,0 +1,98 @@
+[
+  {
+    "case": "1_general_motivational_overcoming_failure",
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "llmProvider": "OLLAMA_LOCAL",
+    "ragStatus": "NO_RELEVANT_CONTEXT",
+    "ragRelevance": "LOW_RELEVANCE",
+    "includedCount": 0,
+    "includedTitles": [],
+    "excludedCount": 2,
+    "excludedTitles": [
+      "Afro-Fusion Torso & Shoulder Ripple",
+      "Luxury Dance Decorum Standard"
+    ],
+    "elapsedMs": 4183,
+    "wordCount": 76,
+    "estimatedDurationSec": 34,
+    "validation": {
+      "passed": false,
+      "warnings": [
+        "Script is shorter than expected for 60s (76 words vs target 125-145)."
+      ],
+      "targetWordRange": [
+        125,
+        145
+      ],
+      "retries": 0
+    },
+    "title": "Overcoming Failure",
+    "script": "Failure is not the opposite of success; it’s part of making progress. Each setback is a chance to learn and grow stronger. Keep your eyes on the stars, even when you stumble. Embrace every fall as a stepping stone towards the sky. Remember, the path less traveled by is often where the magic happens.\n\n**End with a memorable closing line:**\n\nNever stop trying because failure says you’re not good enough. But it’s what makes us great."
+  },
+  {
+    "case": "2_kathak_dance_narration",
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "llmProvider": "OLLAMA_LOCAL",
+    "ragStatus": "RETRIEVED",
+    "ragRelevance": "RELEVANT",
+    "includedCount": 2,
+    "includedTitles": [
+      "Kathak Chakkars (High-Speed Pirouettes)",
+      "Alapadma Mudra (Blooming Lotus)"
+    ],
+    "excludedCount": 2,
+    "excludedTitles": [
+      "Mayura Mudra (Peacock Grace)",
+      "Luxury Dance Decorum Standard"
+    ],
+    "elapsedMs": 10948,
+    "wordCount": 256,
+    "estimatedDurationSec": 114,
+    "validation": {
+      "passed": false,
+      "warnings": [
+        "Script is longer than expected for 60s (256 words vs target 125-145)."
+      ],
+      "targetWordRange": [
+        125,
+        145
+      ],
+      "retries": 0
+    },
+    "title": "Create an engaging 60-second narration about Kathak dance chakkars and learning ",
+    "script": "**[Introduction]**\n\nHi there! Today we're diving into the captivating world of Kathak, a traditional art form that's been around since ancient times. The essence of every performance is found in its graceful movements – those incredible chakkars.\n\n**[Chakkar Overview]**\n\nKathak dance chakkars are high-speed pirouettes performed on the heel and ball of the foot. These intricate spins create a spectacle, especially when they're accompanied by silk anarkali skirts billowing out like a 360-degree radial cone. It's not just about dancing; it's about the precision and discipline that go into mastering these movements.\n\n**[The Art of Grace]**\n\nKathak is more than just a dance form; it’s a journey through grace, beauty, and spirit. Each chakkar demands focus and dedication. But learning these skills isn’t just about performance—it’s about cultivating that elusive grace in everyday life. It's about mastering discipline and becoming the best version of yourself.\n\n**[The Practice]**\n\nDisciplined daily practice is key to developing these abilities. It might seem challenging, but the rewards are immense. You'll find a sense of satisfaction and pride when you master even one chakkar. Each step brings you closer to creating moments that will leave your audience mesmerized and your critics in awe.\n\n**[Conclusion]**\n\nSo, let's take a moment to appreciate how Kathak is more than just music or story—it’s about the grace we can achieve through disciplined practice and dedication. It’s a dance of artistry and spirit, where every movement tells a tale of beauty and elegance.\n\nStay tuned for more insights into this ancient art form coming up next!"
+  },
+  {
+    "case": "3_brand_and_character_narration",
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "llmProvider": "OLLAMA_LOCAL",
+    "ragStatus": "RETRIEVED",
+    "ragRelevance": "RELEVANT",
+    "includedCount": 2,
+    "includedTitles": [
+      "Character: Meera",
+      "Brand: Aarav Wellness"
+    ],
+    "excludedCount": 0,
+    "excludedTitles": [],
+    "elapsedMs": 11898,
+    "wordCount": 257,
+    "estimatedDurationSec": 114,
+    "validation": {
+      "passed": false,
+      "warnings": [
+        "Script is longer than expected for 45s (257 words vs target 94-109)."
+      ],
+      "targetWordRange": [
+        94,
+        109
+      ],
+      "retries": 0
+    },
+    "title": "Create a 45-second narration introducing Meera from Aarav Wellness and how five ",
+    "script": "Good day to everyone! Today, I'm excited to introduce you to one of our wonderful storytellers at Aarav Wellness — Meera. Meet someone who truly understands the power of mindful moments. Let's get started.\n\n**Meera:**\nHey there, folks! Welcome back today. My name is Meera, and I’m a storyteller and mindful coach here at Aarav Wellness. Today, we’re going to talk about something that can really help you reset your focus each morning — just five minutes of silence.\n\nSo, what exactly does quiet time do for us? Well, it’s like giving yourself a little break from the chaos of the day. It helps calm down our minds and gives us the chance to reflect on what happened yesterday and plan what will happen tomorrow. This simple act can make all the difference in how you feel throughout your entire day.\n\n**Meera:**\nRemember, every small step counts. So take a few minutes each morning and try it out for yourself. See if it doesn’t help you focus better or just makes your days more peaceful.\n\nAnd remember, this isn't about achieving perfection; it’s about making the best of what you’ve got right now. Let's make our mornings count!\n\n**Meera:**\nAbsolutely! And let’s make sure we do something like this every day to keep those little moments of peace in check.\n\nThat wraps up today’s segment, folks. Remember, it’s all about little things that add up and help us live better lives. Thanks for tuning in!\n\n**Meera:**\nThank you! Have a wonderful day ahead, everyone.\n\nGoodbye for now!"
+  }
+]

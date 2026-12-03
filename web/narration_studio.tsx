@@ -1,0 +1,699 @@
+import { useEffect, useState } from 'react';
+
+type Row = Record<string, any>;
+
+const api = async (method: string, path: string, body?: unknown) => {
+  const r = await fetch('/api' + path, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 204) return null;
+  const ct = r.headers.get('content-type') || '';
+  if (ct.includes('application/json')) {
+    const data = await r.json();
+    if (!r.ok) throw new Error(data?.error || data?.message || `HTTP ${r.status}`);
+    return data;
+  }
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return null;
+};
+
+export interface NarrationStudioProps {
+  brands: Row[];
+  onUseInVideoStudio?: (narrationProjectId: number, characterId?: number | null) => void;
+}
+
+export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioProps) {
+  const [characters, setCharacters] = useState<Row[]>([]);
+  const [projects, setProjects] = useState<any[]>([]);
+  const [caps, setCaps] = useState<any | null>(null);
+  const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
+
+  // Inputs
+  const [title, setTitle] = useState('');
+  const [topic, setTopic] = useState('');
+  const [sourceText, setSourceText] = useState('');
+  const [selectedSection, setSelectedSection] = useState('');
+  const [referenceText, setReferenceText] = useState('');
+  const [language, setLanguage] = useState<'en' | 'bn' | 'en-bn'>('en');
+  const [targetDurationSec, setTargetDurationSec] = useState<number>(60);
+  const [format, setFormat] = useState<string>('narration');
+  const [audience, setAudience] = useState<string>('general creators');
+  const [tone, setTone] = useState<string>('emotional storytelling');
+  const [callToAction, setCallToAction] = useState<string>('');
+  const [brandId, setBrandId] = useState<number | null>(null);
+  const [characterId, setCharacterId] = useState<number | null>(null);
+
+  // Script & RAG state
+  const [scriptText, setScriptText] = useState('');
+  const [isApproved, setIsApproved] = useState(false);
+  const [scenes, setScenes] = useState<any[]>([]);
+  const [llmMeta, setLlmMeta] = useState<{
+    isLlmGenerated?: boolean;
+    llmProvider?: string;
+    llmModel?: string;
+    fallbackReason?: string;
+    elapsedMs?: number;
+    wordCount?: number;
+    estimatedDurationSec?: number;
+    validation?: { passed: boolean; contentAcceptable?: boolean; warnings: string[]; retries: number; targetWordRange?: [number, number] };
+  } | null>(null);
+  const [ragInfo, setRagInfo] = useState<{
+    ragStatus: string;
+    ragRelevance?: string;
+    ragSources: any[];
+    excludedRagSources?: any[];
+  } | null>(null);
+
+  // Audio & TTS state
+  const [voiceId, setVoiceId] = useState<string>('en_US_ljspeech_medium');
+  const [ttsSpeed, setTtsSpeed] = useState<number>(1.0);
+  const [pauseMs, setPauseMs] = useState<number>(350);
+  const [audioMode, setAudioMode] = useState<'narration_only' | 'narration_and_music' | 'music_only'>('narration_only');
+  const [normalizeAudio, setNormalizeAudio] = useState<boolean>(true);
+  const [audioResult, setAudioResult] = useState<{
+    wavUrl: string | null;
+    mp3Url: string | null;
+    srtUrl: string | null;
+    durationSec: number | null;
+    segments: any[];
+    ttsEngine?: string | null;
+    ttsVoice?: string | null;
+  } | null>(null);
+
+  const [generatingScript, setGeneratingScript] = useState(false);
+  const [synthesizingAudio, setSynthesizingAudio] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [banner, setBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+
+  const loadAll = async () => {
+    try {
+      const [capRes, projRes] = await Promise.all([
+        api('GET', '/narration/capabilities'),
+        api('GET', '/narration/projects'),
+      ]);
+      setCaps(capRes);
+      setProjects(projRes?.projects || []);
+      if (brandId) {
+        const chars = await api('GET', `/characters?brandId=${brandId}`).catch(() => []);
+        setCharacters(Array.isArray(chars) ? chars : []);
+      }
+    } catch (err: any) {
+      setBanner({ type: 'error', text: err?.message || 'Failed to load Narration Studio.' });
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [brandId]);
+
+  useEffect(() => {
+    if (language === 'bn') setVoiceId('bn_BD_google_medium');
+    else setVoiceId('en_US_ljspeech_medium');
+  }, [language]);
+
+  const handleScriptAction = async (
+    action: 'generate' | 'transform' | 'rewrite_section' | 'shorten' | 'expand' | 'change_tone'
+  ) => {
+    const effectiveTopic = topic.trim() || title.trim() || 'Untitled Narration';
+    if (!effectiveTopic && !sourceText.trim()) {
+      setBanner({ type: 'error', text: 'Enter a topic/idea or existing text first.' });
+      return;
+    }
+    setGeneratingScript(true);
+    setBanner(null);
+    try {
+      const res = await api('POST', '/narration/generate-script', {
+        action,
+        topic: effectiveTopic,
+        sourceText: action === 'generate' ? undefined : scriptText || sourceText,
+        selectedSection: action === 'rewrite_section' ? selectedSection || scriptText.split('\n\n')[0] : undefined,
+        referenceText: referenceText.trim() || undefined,
+        language,
+        targetDurationSec,
+        format,
+        audience,
+        tone,
+        callToAction: callToAction.trim() || undefined,
+        brandId,
+        characterId,
+      });
+
+      const r = res.result;
+      if (!title.trim()) setTitle(r.title || effectiveTopic.slice(0, 80));
+      setScriptText(r.script);
+      setIsApproved(false);
+      setScenes(r.scenes || []);
+      setLlmMeta({
+        isLlmGenerated: r.isLlmGenerated,
+        llmProvider: r.llmProvider,
+        llmModel: r.llmModel,
+        fallbackReason: r.fallbackReason,
+        elapsedMs: r.elapsedMs,
+        wordCount: r.wordCount,
+        estimatedDurationSec: r.estimatedDurationSec,
+        validation: r.validation,
+      });
+      setRagInfo({
+        ragStatus: r.ragStatus,
+        ragRelevance: r.ragRelevance,
+        ragSources: r.ragSources || [],
+        excludedRagSources: r.excludedRagSources || [],
+      });
+      setBanner({
+        type: r.isLlmGenerated ? (r.validation && !r.validation.passed ? 'info' : 'success') : 'info',
+        text: r.isLlmGenerated
+          ? r.validation && !r.validation.passed
+            ? `Script generated with a quality note: ${r.validation.warnings[0]}`
+            : `Script generated in ${(r.elapsedMs / 1000).toFixed(1)}s. Review and approve it in Step 2 before creating audio.`
+          : 'AI writer is currently unavailable. Showing a structured starter draft that you can edit freely.',
+      });
+    } catch (err: any) {
+      setBanner({ type: 'error', text: err?.message || 'Script generation failed.' });
+    } finally {
+      setGeneratingScript(false);
+    }
+  };
+
+  const persistCurrentProject = async (approvedOverride?: boolean): Promise<number | null> => {
+    const effectiveTitle = title.trim() || topic.trim().slice(0, 80) || 'Untitled Narration';
+    const effectiveTopic = topic.trim() || effectiveTitle;
+    const approvedFlag = approvedOverride !== undefined ? approvedOverride : isApproved;
+    const payload = {
+      title: effectiveTitle,
+      topic: effectiveTopic,
+      brandId,
+      characterId,
+      sourceText: sourceText || null,
+      referenceText: referenceText || null,
+      language,
+      targetDurationSec,
+      format,
+      audience,
+      tone,
+      callToAction: callToAction || null,
+      generatedScript: scriptText || null,
+      approvedScript: approvedFlag ? scriptText || null : null,
+      isApproved: approvedFlag,
+      scenes,
+      llmProvider: llmMeta?.llmProvider || null,
+      llmModel: llmMeta?.llmModel || null,
+      llmMetadata: llmMeta || {},
+      ragSources: ragInfo?.ragSources || [],
+      ttsVoice: voiceId,
+      ttsSpeed,
+      audioMode,
+    };
+
+    if (activeProjectId) {
+      const res = await api('PATCH', `/narration/projects/${activeProjectId}`, payload);
+      return res.project.id;
+    } else {
+      const res = await api('POST', '/narration/projects', payload);
+      setActiveProjectId(res.project.id);
+      return res.project.id;
+    }
+  };
+
+  const handleSaveProject = async () => {
+    setSaving(true);
+    setBanner(null);
+    try {
+      const id = await persistCurrentProject();
+      await loadAll();
+      setBanner({ type: 'success', text: `Saved Narration Project #${id}.` });
+    } catch (err: any) {
+      setBanner({ type: 'error', text: err?.message || 'Failed to save project.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleApproveScript = async () => {
+    if (!scriptText.trim()) {
+      setBanner({ type: 'error', text: 'Cannot approve an empty script.' });
+      return;
+    }
+    setSaving(true);
+    setBanner(null);
+    try {
+      setIsApproved(true);
+      const id = await persistCurrentProject(true);
+      await loadAll();
+      setBanner({
+        type: 'success',
+        text: `Script approved and saved (Project #${id}). You can now generate offline spoken audio.`,
+      });
+    } catch (err: any) {
+      setIsApproved(false);
+      setBanner({ type: 'error', text: err?.message || 'Failed to approve script.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSynthesizeAudio = async () => {
+    if (!isApproved && audioMode !== 'music_only') {
+      setBanner({ type: 'error', text: 'Approve the script first before generating spoken audio.' });
+      return;
+    }
+    setSynthesizingAudio(true);
+    setBanner(null);
+    try {
+      const id = await persistCurrentProject(isApproved);
+      if (!id) throw new Error('Could not resolve project id.');
+      const res = await api('POST', `/narration/projects/${id}/synthesize`, {
+        voiceId,
+        speed: ttsSpeed,
+        pauseMs,
+        audioMode,
+        normalizeAudio,
+      });
+      const p = res.project;
+      setAudioResult({
+        wavUrl: p.audioWavUrl,
+        mp3Url: p.audioMp3Url,
+        srtUrl: p.subtitleSrtUrl,
+        durationSec: p.audioDurationSec,
+        segments: p.segmentTimings || [],
+        ttsEngine: p.ttsEngine,
+        ttsVoice: p.ttsVoice,
+      });
+      await loadAll();
+      setBanner({
+        type: 'success',
+        text: `Spoken audio is ready (${p.audioDurationSec}s). Play, download, or send it to Video Studio in Step 4.`,
+      });
+    } catch (err: any) {
+      setBanner({ type: 'error', text: err?.message || 'Audio synthesis failed.' });
+    } finally {
+      setSynthesizingAudio(false);
+    }
+  };
+
+  const handleOpenProject = (p: any) => {
+    setActiveProjectId(p.id);
+    setTitle(p.title || '');
+    setTopic(p.topic || '');
+    setSourceText(p.sourceText || '');
+    setReferenceText(p.referenceText || '');
+    setLanguage(p.language || 'en');
+    setTargetDurationSec(p.targetDurationSec || 60);
+    setFormat(p.format || 'narration');
+    setAudience(p.audience || '');
+    setTone(p.tone || '');
+    setCallToAction(p.callToAction || '');
+    setScriptText(p.approvedScript || p.generatedScript || '');
+    setIsApproved(Boolean(p.isApproved));
+    setScenes(p.scenes || []);
+    setLlmMeta(p.llmProvider ? { isLlmGenerated: p.llmProvider === 'OLLAMA_LOCAL', llmProvider: p.llmProvider, llmModel: p.llmModel } : null);
+    setRagInfo({ ragStatus: (p.ragSources || []).length > 0 ? 'RETRIEVED' : 'NO_RELEVANT_CONTEXT', ragSources: p.ragSources || [] });
+    if (p.ttsVoice) setVoiceId(p.ttsVoice);
+    setTtsSpeed(p.ttsSpeed || 1.0);
+    setAudioMode(p.audioMode || 'narration_only');
+    setAudioResult(
+      p.audioWavUrl || p.audioMp3Url
+        ? {
+            wavUrl: p.audioWavUrl,
+            mp3Url: p.audioMp3Url,
+            srtUrl: p.subtitleSrtUrl,
+            durationSec: p.audioDurationSec,
+            segments: p.segmentTimings || [],
+            ttsEngine: p.ttsEngine,
+            ttsVoice: p.ttsVoice,
+          }
+        : null
+    );
+    setBanner({ type: 'info', text: `Loaded saved Narration Project #${p.id}: "${p.title}".` });
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div className="card" style={{ padding: 20, border: '1px solid #1e293b', background: '#0d1322' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 22, color: '#f8fafc' }}>🎙️ Content &amp; Narration Studio</h2>
+            <p style={{ margin: '4px 0 0', fontSize: 13, color: '#94a3b8' }}>
+              Describe your narration, refine and approve the script, generate spoken audio &amp; subtitles, and send to Video Studio.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <span className="badge" style={{ background: caps?.piper?.available ? '#064e3b' : '#78350f', color: caps?.piper?.available ? '#6ee7b7' : '#fde68a' }}>
+              Piper TTS: {caps?.piper?.available ? `Ready (${caps.piper.installedVoices.length} voices)` : 'Unavailable'}
+            </span>
+            {activeProjectId && onUseInVideoStudio && (
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={() => onUseInVideoStudio(activeProjectId, characterId)}
+                disabled={!audioResult?.wavUrl && !audioResult?.mp3Url}
+                title={audioResult ? 'Pass approved narration, audio, and SRT to Video Studio' : 'Generate audio first'}
+              >
+                📹 Use in Video Studio →
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {banner && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 8,
+            fontSize: 13,
+            border: `1px solid ${banner.type === 'error' ? '#ef4444' : banner.type === 'success' ? '#10b981' : '#38bdf8'}`,
+            background: banner.type === 'error' ? 'rgba(239,68,68,0.12)' : banner.type === 'success' ? 'rgba(16,185,129,0.12)' : 'rgba(56,189,248,0.12)',
+            color: '#f1f5f9',
+          }}
+        >
+          {banner.text}
+        </div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18 }}>
+        {/* Left Column: Step 1 — Describe your narration */}
+        <div className="card" style={{ padding: 20, border: '1px solid #1e293b', background: '#0d1322', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 16, color: '#f8fafc' }}>Step 1 — Describe your narration</h3>
+
+          <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+            Project Title
+            <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g., Rising From Failure (60s)" />
+          </label>
+
+          <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+            Topic, Idea, or Instruction *
+            <textarea className="input" rows={3} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Create a 60-second motivational narration about overcoming failure." />
+          </label>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Language
+              <select className="input" value={language} onChange={(e) => setLanguage(e.target.value as any)}>
+                <option value="en">English (en)</option>
+                <option value="bn">Bengali (বাংলা)</option>
+                <option value="en-bn">Mixed (English + Bengali)</option>
+              </select>
+            </label>
+            <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Target Duration (sec)
+              <input className="input" type="number" min={15} max={300} value={targetDurationSec} onChange={(e) => setTargetDurationSec(Number(e.target.value) || 60)} />
+            </label>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Tone &amp; Style
+              <input className="input" value={tone} onChange={(e) => setTone(e.target.value)} placeholder="emotional storytelling" />
+            </label>
+            <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Character / Narrator Context
+              <select className="input" value={characterId ?? ''} onChange={(e) => setCharacterId(e.target.value ? Number(e.target.value) : null)}>
+                <option value="">None (General Narrator)</option>
+                {characters.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {brands.length > 0 && (
+            <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Brand Context (Optional)
+              <select className="input" value={brandId ?? ''} onChange={(e) => setBrandId(e.target.value ? Number(e.target.value) : null)}>
+                <option value="">None (General Topic)</option>
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+            Optional Reference Material
+            <textarea className="input" rows={2} value={referenceText} onChange={(e) => setReferenceText(e.target.value)} placeholder="Paste notes, facts, or background details to include..." />
+          </label>
+
+          <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+            Existing Text to Transform (Optional)
+            <textarea className="input" rows={2} value={sourceText} onChange={(e) => setSourceText(e.target.value)} placeholder="Paste an existing draft or article to turn into narration..." />
+          </label>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-gold" disabled={generatingScript} onClick={() => handleScriptAction('generate')}>
+              {generatingScript ? 'Generating...' : '✨ Generate Script'}
+            </button>
+            <button type="button" className="btn btn-outline" disabled={generatingScript || !sourceText.trim()} onClick={() => handleScriptAction('transform')}>
+              Transform Existing Text
+            </button>
+            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('generate')}>
+              Regenerate
+            </button>
+          </div>
+
+          {/* Saved Knowledge Status Display */}
+          {ragInfo && (
+            <div style={{ padding: 12, borderRadius: 8, background: '#090d16', border: '1px solid #1e293b', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontWeight: 700, color: ragInfo.ragSources.length > 0 ? '#6ee7b7' : '#94a3b8' }}>
+                {ragInfo.ragSources.length > 0
+                  ? `Relevant saved knowledge used (${ragInfo.ragSources.length} source${ragInfo.ragSources.length === 1 ? '' : 's'}).`
+                  : ragInfo.ragStatus === 'UNAVAILABLE'
+                  ? 'Knowledge retrieval unavailable; generated without saved knowledge.'
+                  : 'No relevant saved knowledge found; generated from your brief.'}
+              </div>
+              {Array.isArray(ragInfo.excludedRagSources) && ragInfo.excludedRagSources.length > 0 && (
+                <div style={{ color: '#fbbf24', fontSize: 11 }}>
+                  {ragInfo.excludedRagSources.length} unrelated saved source{ragInfo.excludedRagSources.length === 1 ? '' : 's'} excluded.
+                </div>
+              )}
+              {(ragInfo.ragSources.length > 0 || (ragInfo.excludedRagSources && ragInfo.excludedRagSources.length > 0)) && (
+                <details style={{ marginTop: 2 }}>
+                  <summary style={{ cursor: 'pointer', color: '#93c5fd', fontSize: 11 }}>
+                    Inspect knowledge sources ({ragInfo.ragSources.length} used, {ragInfo.excludedRagSources?.length || 0} excluded)
+                  </summary>
+                  <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {ragInfo.ragSources.map((s, idx) => (
+                      <div key={`inc-${idx}`} style={{ paddingTop: 6, borderTop: '1px solid #1e293b', color: '#cbd5e1' }}>
+                        <span style={{ color: '#6ee7b7', fontWeight: 700 }}>[Used]</span> {s.title}
+                      </div>
+                    ))}
+                    {(ragInfo.excludedRagSources || []).map((s, idx) => (
+                      <div key={`exc-${idx}`} style={{ paddingTop: 6, borderTop: '1px solid #1e293b', color: '#94a3b8' }}>
+                        <span style={{ color: '#fbbf24', fontWeight: 700 }}>[Excluded — not relevant]</span> {s.title}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Right Column: Step 2 — Generate and edit your script + Step 3 — Generate spoken audio */}
+        <div className="card" style={{ padding: 20, border: '1px solid #1e293b', background: '#0d1322', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {(() => {
+            const liveWords = scriptText.trim() ? scriptText.trim().split(/\s+/).filter(Boolean).length : 0;
+            const wpm = language === 'en' ? 135 : 118;
+            const liveEstSec = liveWords > 0 ? Math.max(3, Math.round((liveWords / wpm) * 60)) : 0;
+            const minTarget = Math.max(18, Math.round((targetDurationSec / 60) * (language === 'en' ? 125 : 105)));
+            const maxTarget = Math.max(minTarget + 10, Math.round((targetDurationSec / 60) * (language === 'en' ? 145 : 130)));
+            const withinTarget = liveWords > 0 && liveWords >= minTarget && liveWords <= maxTarget;
+            const contentOk = llmMeta?.validation?.contentAcceptable !== false;
+            return (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0, fontSize: 16, color: '#f8fafc' }}>Step 2 — Generate and edit your script</h3>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    {scriptText.trim() && (
+                      <span className="badge" style={{ background: isApproved ? '#064e3b' : '#1e293b', color: isApproved ? '#6ee7b7' : '#cbd5e1', fontSize: 11 }}>
+                        {isApproved ? '✓ Approved for Audio' : 'Needs Approval'}
+                      </span>
+                    )}
+                    {llmMeta && (
+                      <span className="badge" style={{ background: llmMeta.isLlmGenerated ? '#1e3a8a' : '#78350f', color: '#e2e8f0', fontSize: 11 }}>
+                        {llmMeta.isLlmGenerated ? 'AI Generated' : 'Starter Draft (Fallback)'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {liveWords > 0 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, fontSize: 12, color: '#cbd5e1', background: '#090d16', padding: '10px 12px', borderRadius: 6, border: '1px solid #1e293b' }}>
+                    <div>Requested: <b>{targetDurationSec}s</b></div>
+                    <div>Words: <b>{liveWords}</b> <span style={{ color: '#94a3b8' }}>(target {minTarget}–{maxTarget})</span></div>
+                    <div>Est. speaking: <b>~{liveEstSec}s</b></div>
+                    <div style={{ color: withinTarget ? '#6ee7b7' : '#fbbf24', fontWeight: 700 }}>
+                      {withinTarget
+                        ? '✓ Duration within target'
+                        : liveWords < minTarget
+                        ? '⚠ Shorter than target'
+                        : '⚠ Longer than target'}
+                    </div>
+                  </div>
+                )}
+
+                {llmMeta?.validation && (!contentOk || !withinTarget) && (
+                  <div style={{ padding: '8px 10px', borderRadius: 6, background: 'rgba(245,158,11,0.12)', border: '1px solid #f59e0b', color: '#fde68a', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div>
+                      <b>Content &amp; Formatting:</b> {contentOk ? '✓ Clean spoken script' : (llmMeta.validation.warnings || []).filter((w: string) => !w.includes('target')).join(' ')}
+                    </div>
+                    {!withinTarget && (
+                      <div>
+                        <b>Duration Note:</b> Script is {liveWords} words (target {minTarget}–{maxTarget} for {targetDurationSec}s). Use Shorten/Expand or adjust Speech Speed in Step 3.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          <textarea
+            className="input"
+            rows={9}
+            value={scriptText}
+            onChange={(e) => {
+              setScriptText(e.target.value);
+              setIsApproved(false);
+            }}
+            placeholder="Generated narration script will appear here. Edit freely, then click Approve Script."
+          />
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('shorten')} style={{ fontSize: 12 }}>
+              Shorten
+            </button>
+            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('expand')} style={{ fontSize: 12 }}>
+              Expand
+            </button>
+            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('change_tone')} style={{ fontSize: 12 }}>
+              Change Tone
+            </button>
+            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('rewrite_section')} style={{ fontSize: 12 }}>
+              Rewrite Opening
+            </button>
+            <button type="button" className="btn btn-outline" disabled={saving || !scriptText.trim()} onClick={handleSaveProject} style={{ fontSize: 12 }}>
+              Save Draft
+            </button>
+            <button type="button" className="btn btn-gold" disabled={saving || !scriptText.trim()} onClick={handleApproveScript} style={{ fontSize: 12 }}>
+              {isApproved ? '✓ Approved' : 'Approve Script'}
+            </button>
+          </div>
+
+          <hr style={{ borderColor: '#1e293b', margin: '4px 0' }} />
+
+          <h3 style={{ margin: 0, fontSize: 16, color: '#f8fafc' }}>Step 3 — Generate spoken audio</h3>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Voice
+              <select className="input" value={voiceId} onChange={(e) => setVoiceId(e.target.value)}>
+                {(caps?.voices || []).map((v: any) => (
+                  <option key={v.id} value={v.id}>{v.label}</option>
+                ))}
+              </select>
+            </label>
+            <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Audio Mode
+              <select className="input" value={audioMode} onChange={(e) => setAudioMode(e.target.value as any)}>
+                <option value="narration_only">Spoken Narration Only</option>
+                <option value="narration_and_music">Narration + Background Music</option>
+                <option value="music_only">Background Music Only</option>
+              </select>
+            </label>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Speech Speed ({ttsSpeed}x)
+              <input className="input" type="number" step={0.05} min={0.65} max={1.6} value={ttsSpeed} onChange={(e) => setTtsSpeed(Number(e.target.value) || 1.0)} />
+            </label>
+            <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Sentence Pause (ms)
+              <input className="input" type="number" step={50} min={0} max={2000} value={pauseMs} onChange={(e) => setPauseMs(Number(e.target.value) || 350)} />
+            </label>
+          </div>
+          <div style={{ fontSize: 11, color: '#94a3b8' }}>
+            Tip: 0.90x–1.10x adjusts audio length naturally without distorting speech.
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#cbd5e1' }}>
+            <input type="checkbox" checked={normalizeAudio} onChange={(e) => setNormalizeAudio(e.target.checked)} />
+            Normalize audio volume &amp; apply smooth fade-in/out
+          </label>
+
+          <button
+            type="button"
+            className="btn btn-gold"
+            disabled={synthesizingAudio || (!isApproved && audioMode !== 'music_only')}
+            onClick={handleSynthesizeAudio}
+          >
+            {synthesizingAudio ? 'Generating Spoken Audio...' : '🔊 Generate Spoken Audio'}
+          </button>
+
+          {!isApproved && audioMode !== 'music_only' && (
+            <div style={{ fontSize: 11, color: '#94a3b8' }}>
+              Approve your script in Step 2 to enable spoken audio generation.
+            </div>
+          )}
+
+          {audioResult && (
+            <div style={{ padding: 12, borderRadius: 8, background: '#090d16', border: '1px solid #10b981', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <h4 style={{ margin: 0, fontSize: 14, color: '#6ee7b7' }}>
+                  Step 4 — Review and use the result
+                </h4>
+                {typeof audioResult.durationSec === 'number' && (
+                  <span style={{ fontSize: 12, color: Math.abs(audioResult.durationSec - targetDurationSec) <= Math.max(6, Math.round(targetDurationSec * 0.18)) ? '#6ee7b7' : '#fbbf24', fontWeight: 700 }}>
+                    Actual audio: {audioResult.durationSec}s (Requested: {targetDurationSec}s)
+                  </span>
+                )}
+              </div>
+              <audio controls src={audioResult.mp3Url || audioResult.wavUrl || undefined} style={{ width: '100%' }} />
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
+                {audioResult.wavUrl && <a href={audioResult.wavUrl} download style={{ color: '#38bdf8' }}>⬇ Download WAV</a>}
+                {audioResult.mp3Url && <a href={audioResult.mp3Url} download style={{ color: '#38bdf8' }}>⬇ Download MP3</a>}
+                {audioResult.srtUrl && <a href={audioResult.srtUrl} download style={{ color: '#fbbf24' }}>⬇ Download SRT Subtitles</a>}
+                {onUseInVideoStudio && activeProjectId && (
+                  <button type="button" className="btn btn-gold" style={{ fontSize: 11, padding: '4px 10px' }} onClick={() => onUseInVideoStudio(activeProjectId, characterId)}>
+                    Use in Video Studio →
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Saved Narration Projects */}
+      <div className="card" style={{ padding: 18, border: '1px solid #1e293b', background: '#0d1322' }}>
+        <h3 style={{ margin: '0 0 10px', fontSize: 15, color: '#f8fafc' }}>Saved Narration Projects ({projects.length})</h3>
+        {projects.length === 0 ? (
+          <div style={{ fontSize: 12, color: '#94a3b8' }}>No saved narration projects yet.</div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
+            {projects.map((p) => (
+              <div key={p.id} style={{ padding: 10, borderRadius: 8, border: '1px solid #1e293b', background: '#090d16', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontWeight: 700, fontSize: 13, color: '#f8fafc' }}>{p.title}</div>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                  #{p.id} · {p.language.toUpperCase()} · {p.status} {p.audioDurationSec ? `· ${p.audioDurationSec}s` : ''}
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn btn-outline" onClick={() => handleOpenProject(p)} style={{ fontSize: 11, padding: '4px 8px' }}>
+                    Open / Play
+                  </button>
+                  {onUseInVideoStudio && (p.audioWavUrl || p.audioMp3Url) && (
+                    <button type="button" className="btn btn-gold" onClick={() => onUseInVideoStudio(p.id, p.characterId)} style={{ fontSize: 11, padding: '4px 8px' }}>
+                      Video Studio →
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

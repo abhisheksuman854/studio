@@ -350,25 +350,11 @@ export function DashboardView({
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
             <span style={{ fontSize: 32 }}>✨</span>
             <h2 style={{ margin: 0, fontSize: 26, color: '#f8fafc', letterSpacing: -0.5 }}>
-              Auravo Studio Creative Workspace
+              Welcome to Auravo Studio
             </h2>
-            <span
-              style={{
-                background: 'rgba(99, 102, 241, 0.2)',
-                color: '#a5b4fc',
-                padding: '3px 12px',
-                borderRadius: 20,
-                fontSize: 12,
-                fontWeight: 700,
-                border: '1px solid rgba(99, 102, 241, 0.4)',
-              }}
-            >
-              Sprint 4 Production
-            </span>
           </div>
           <p style={{ margin: 0, color: '#94a3b8', fontSize: 14, maxWidth: 680, lineHeight: 1.5 }}>
-            Virtual character generation, local kinematic motion synthesis, and multi-aspect ratio video production.
-            100% locally verified with <b>$0.00 external API cost</b>.
+            Turn your ideas into stories, narration and videos. Create characters, synthesize offline speech, and export vertical videos in one workspace.
           </p>
         </div>
 
@@ -376,20 +362,20 @@ export function DashboardView({
           <button
             type="button"
             className="btn btn-gold"
-            onClick={() => onNavigate('Characters')}
+            onClick={() => onNavigate('Narration Studio')}
             style={{ padding: '10px 18px', fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}
           >
             <span>+</span>
-            <span>New Character</span>
+            <span>New Project</span>
           </button>
           <button
             type="button"
             className="btn btn-outline"
-            onClick={() => onNavigate('Asset Library')}
+            onClick={() => onNavigate('Characters')}
             style={{ padding: '10px 18px', fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}
           >
-            <span>🗄️</span>
-            <span>Browse Library</span>
+            <span>🎭</span>
+            <span>New Character</span>
           </button>
         </div>
       </div>
@@ -405,38 +391,46 @@ export function DashboardView({
         }}
       >
         <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 12 }}>
-          Core Production Pipeline
+          Creative Studios
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
           {[
             {
               step: '1',
+              title: 'Script & Narration',
+              desc: 'Write scripts & generate speech',
+              tab: 'Narration Studio',
+              count: stats.counts.projects,
+              icon: '🎙️',
+            },
+            {
+              step: '2',
               title: 'Character Studio',
-              desc: 'Design persona, face & prompt',
+              desc: 'Design persona & portrait',
               tab: 'Characters',
               count: stats.counts.characters,
               icon: '🎭',
             },
             {
-              step: '2',
+              step: '3',
               title: 'Motion Studio',
-              desc: 'Synthesize articulated movement',
+              desc: 'Animate character movement',
               tab: 'Motion Studio',
               count: stats.counts.animations,
               icon: '🎬',
             },
             {
-              step: '3',
+              step: '4',
               title: 'Video Studio',
-              desc: 'Compose framing, titles & voice',
+              desc: 'Compose scenes & export MP4',
               tab: 'Video Studio',
               count: stats.counts.videos,
               icon: '📹',
             },
             {
-              step: '4',
+              step: '5',
               title: 'Asset Library',
-              desc: 'Inspect, download & manage',
+              desc: 'Browse & reuse saved media',
               tab: 'Asset Library',
               count: stats.counts.characters + stats.counts.animations + stats.counts.videos,
               icon: '🗄️',
@@ -483,9 +477,6 @@ export function DashboardView({
           ))}
         </div>
       </div>
-
-      {/* Machine Runtime Capabilities (Sprint 6.2.3) */}
-      <RuntimeCapabilitiesCard />
 
       {/* KPI Counters Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 24 }}>

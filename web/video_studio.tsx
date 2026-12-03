@@ -91,6 +91,7 @@ export function VideoStudio({
   initialCharacterId,
   initialAnimationId,
   initialProjectId,
+  initialNarrationProjectId,
   onGoToAssetLibrary,
   onAnimateMore,
 }: {
@@ -98,6 +99,7 @@ export function VideoStudio({
   initialCharacterId?: number | null;
   initialAnimationId?: number | null;
   initialProjectId?: number | null;
+  initialNarrationProjectId?: number | null;
   onGoToAssetLibrary?: () => void;
   onAnimateMore?: (characterId: number) => void;
 }) {
@@ -185,6 +187,50 @@ export function VideoStudio({
   useEffect(() => {
     loadWorkspaceData();
   }, [selectedBrandId]);
+
+  // Import narration project handoff from Narration Studio when provided
+  useEffect(() => {
+    if (!initialNarrationProjectId) return;
+    api('GET', `/narration/projects/${initialNarrationProjectId}/video-handoff`)
+      .then((res) => {
+        const h = res?.handoff;
+        if (!h) return;
+        setProjectName(h.title || 'Narrated Video Project');
+        setProjectDescription(
+          `Imported from Narration Project #${h.narrationProjectId} (${h.ttsEngine || 'Local TTS'}, ${h.audioDurationSec || 0}s)`
+        );
+        if (h.characterId) {
+          setProjectMode('character');
+          setSelectedCharacterId(h.characterId);
+        } else {
+          setProjectMode('general');
+        }
+        if (Array.isArray(h.scenes) && h.scenes.length > 0) {
+          setScenes(
+            h.scenes.map((sc: any, idx: number) => ({
+              ...makeDefaultScene(idx + 1),
+              title: sc.title || `Scene ${idx + 1}`,
+              description: sc.narration || '',
+              subtitleText: sc.narration || '',
+              showSubtitle: true,
+              durationSec: Math.max(2, Math.round(sc.estimatedDurationSec || 5)),
+            }))
+          );
+        } else if (h.approvedScript) {
+          setScenes([
+            {
+              ...makeDefaultScene(1),
+              title: h.title || 'Narration',
+              description: h.approvedScript,
+              subtitleText: h.approvedScript,
+              showSubtitle: true,
+              durationSec: Math.max(3, Math.round(h.audioDurationSec || 10)),
+            },
+          ]);
+        }
+      })
+      .catch(() => {});
+  }, [initialNarrationProjectId]);
 
   // Load animations when character changes
   useEffect(() => {

@@ -18,7 +18,11 @@ import {
   getFeatureGate,
 } from './product_views';
 import { CharactersStudio } from './character_studio';
+import { AdaptiveStudio } from './adaptive_studio';
+import { ConnectedWorkspace } from './connected_workspace';
+import { NarrationStudio } from './narration_studio';
 import { VideoStudio } from './video_studio';
+import { AdminConsole } from './admin_console';
 
 type Row = Record<string, any>;
 
@@ -4440,10 +4444,15 @@ function Login({ onDone }: { onDone: () => void }) {
 
 function App() {
   const [user, setUser] = useState<Row | null | undefined>(undefined);
-  const [tab, setTab] = useState('Dashboard');
+  const initialHashTab =
+    typeof window !== 'undefined' && (window.location.hash === '#admin' || window.location.pathname === '/admin')
+      ? 'Admin Console'
+      : 'Dashboard';
+  const [tab, setTab] = useState(initialHashTab);
   const [activeCharacterId, setActiveCharacterId] = useState<number | null>(null);
   const [activeAnimationId, setActiveAnimationId] = useState<number | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
+  const [activeNarrationProjectId, setActiveNarrationProjectId] = useState<number | null>(null);
   const [brands, setBrands] = useState<Row[]>([]);
   const [experimentsData, setExperimentsData] = useState<ExperimentsPayload | null>(null);
   const [selectedExperiment, setSelectedExperiment] = useState<HistoricalExperiment | null>(null);
@@ -4451,8 +4460,11 @@ function App() {
 
   const PRIMARY_TABS = [
     { id: 'Dashboard', label: '📊 Dashboard' },
+    { id: 'Story Workflow', label: '🎬 Story Workflow' },
+    { id: 'Adaptive Studio', label: '✨ Adaptive Studio' },
     { id: 'Projects', label: '📁 Projects' },
     { id: 'Characters', label: '🎭 Characters' },
+    { id: 'Narration Studio', label: '🎙️ Narration Studio' },
     { id: 'Motion Studio', label: '🎬 Motion Studio' },
     { id: 'Video Studio', label: '📹 Video Studio' },
     { id: 'Asset Library', label: '🗄️ Asset Library' },
@@ -4509,7 +4521,24 @@ function App() {
           {user && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{user.email}</span>
-              <button className="btn btn-outline" style={{ fontSize: 12, padding: '6px 12px' }} onClick={() => api('POST', '/auth/logout').then(refresh)}>
+              <button
+                className="btn btn-outline"
+                style={{ fontSize: 12, padding: '6px 12px' }}
+                onClick={() =>
+                  api('POST', '/auth/logout').then(() => {
+                    setTab('Dashboard');
+                    setShowSecondaryTabs(false);
+                    setActiveCharacterId(null);
+                    setActiveAnimationId(null);
+                    setActiveProjectId(null);
+                    setActiveNarrationProjectId(null);
+                    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+                      window.history.replaceState({}, '', '/');
+                    }
+                    refresh();
+                  })
+                }
+              >
                 Log out
               </button>
             </div>
@@ -4536,18 +4565,34 @@ function App() {
                 ))}
               </nav>
 
-              <button
-                type="button"
-                className="btn btn-outline"
-                onClick={() => setShowSecondaryTabs(!showSecondaryTabs)}
-                style={{ fontSize: 12, padding: '6px 12px', color: '#94a3b8' }}
-              >
-                ⚙️ {showSecondaryTabs ? 'Hide System Tools' : 'System Tools & Labs'}
-              </button>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {(Array.isArray(user.permissions) &&
+                  (user.permissions.includes('ADMIN_SYSTEM_DIAGNOSTICS') || user.permissions.includes('TENANT_MANAGE_USERS'))) && (
+                  <button
+                    type="button"
+                    className={`btn ${tab === 'Admin Console' ? 'btn-gold' : 'btn-outline'}`}
+                    onClick={() => { setTab('Admin Console'); refresh(); }}
+                    style={{ fontSize: 12, padding: '6px 12px' }}
+                  >
+                    {user.role === 'TENANT_ADMIN' ? '👥 Tenant Admin' : '🛡️ Admin Console'}
+                  </button>
+                )}
+
+                {Array.isArray(user.permissions) && user.permissions.includes('ADMIN_SYSTEM_TOOLS') && (
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => setShowSecondaryTabs(!showSecondaryTabs)}
+                    style={{ fontSize: 12, padding: '6px 12px', color: '#94a3b8' }}
+                  >
+                    ⚙️ {showSecondaryTabs ? 'Hide System Tools' : 'System Tools & Labs'}
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Secondary System / Advanced Tools Bar */}
-            {showSecondaryTabs && (
+            {/* Secondary System / Advanced Tools Bar (Authorized System/Root Admins Only) */}
+            {showSecondaryTabs && Array.isArray(user.permissions) && user.permissions.includes('ADMIN_SYSTEM_TOOLS') && (
               <div
                 style={{
                   display: 'flex',
@@ -4577,6 +4622,25 @@ function App() {
             )}
 
             {/* Studio Views */}
+            {tab === 'Admin Console' && (
+              <AdminConsole
+                user={user as any}
+                onOpenSystemTool={(toolTab) => { setTab(toolTab); refresh(); }}
+                onBackToWorkspace={() => { setTab('Dashboard'); refresh(); }}
+              />
+            )}
+            {tab === 'Story Workflow' && (
+              <ConnectedWorkspace
+                onOpenNarrationStudio={() => setTab('Narration Studio')}
+                onOpenVideoStudio={(narrationId) => {
+                  setActiveNarrationProjectId(narrationId || null);
+                  setTab('Video Studio');
+                }}
+              />
+            )}
+            {tab === 'Adaptive Studio' && (
+              <AdaptiveStudio onNavigate={(t) => { setTab(t); refresh(); }} />
+            )}
             {tab === 'Dashboard' && (
               <DashboardView
                 onNavigate={(t) => { setTab(t); refresh(); }}
@@ -4620,6 +4684,16 @@ function App() {
                 }}
               />
             )}
+            {tab === 'Narration Studio' && (
+              <NarrationStudio
+                brands={brands}
+                onUseInVideoStudio={(narrationId, charId) => {
+                  setActiveNarrationProjectId(narrationId);
+                  if (charId) setActiveCharacterId(charId);
+                  setTab('Video Studio');
+                }}
+              />
+            )}
             {tab === 'Motion Studio' && (
               <MotionStudio
                 brands={brands}
@@ -4638,6 +4712,7 @@ function App() {
                 initialCharacterId={activeCharacterId}
                 initialAnimationId={activeAnimationId}
                 initialProjectId={activeProjectId}
+                initialNarrationProjectId={activeNarrationProjectId}
                 onGoToAssetLibrary={() => setTab('Asset Library')}
                 onAnimateMore={(charId) => {
                   setActiveCharacterId(charId);

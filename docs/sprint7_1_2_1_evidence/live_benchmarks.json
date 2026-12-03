@@ -1,0 +1,255 @@
+[
+  {
+    "case": "1_english_motivational_60s",
+    "language": "en",
+    "requestedDurationSec": 60,
+    "expectedWordRange": [
+      125,
+      145
+    ],
+    "actualWordCount": 148,
+    "estimatedSpeakingDurationSec": 66,
+    "ragStatus": "NO_RELEVANT_CONTEXT",
+    "ragRelevance": "LOW_RELEVANCE",
+    "includedSources": [],
+    "excludedSources": [
+      "Afro-Fusion Torso & Shoulder Ripple",
+      "Luxury Dance Decorum Standard"
+    ],
+    "inferenceTimeMs": 20941,
+    "retries": 1,
+    "validation": {
+      "passed": false,
+      "contentAcceptable": true,
+      "warnings": [
+        "Script is slightly longer than requested 60s target (148 words vs 125-145)."
+      ],
+      "targetWordRange": [
+        125,
+        145
+      ],
+      "contentFormatting": {
+        "passed": true,
+        "warnings": []
+      },
+      "language": {
+        "passed": true,
+        "warnings": []
+      },
+      "duration": {
+        "passed": false,
+        "status": "SLIGHTLY_LONG",
+        "targetWordRange": [
+          125,
+          145
+        ],
+        "actualWordCount": 148,
+        "requestedDurationSec": 60,
+        "estimatedDurationSec": 66,
+        "warning": "Script is slightly longer than requested 60s target (148 words vs 125-145)."
+      },
+      "retries": 1,
+      "ragRelevance": {
+        "status": "LOW_RELEVANCE",
+        "passed": true,
+        "excludedCount": 2
+      }
+    },
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "title": "Overcoming Failure",
+    "script": "What’s the biggest fear you have?\n\nFailure is often seen as a stumbling block, but let’s face it—without failure, we wouldn’t learn anything new. It’s like trying to improve without any mistakes or setbacks.\n\n“When we fail, it's not because of the task itself; it’s our fear that gets in the way. Fear makes us stop and think, ‘Can I really do this?’\n\nFailure is a mirror—reflecting back what we need to change or improve upon. It’s an opportunity for growth, just like any other challenge.”\n\nDon’t let fear of failure hold you back from achieving your dreams. Embrace it as a journey and keep moving forward. Remember, every step taken is closer to your goal. Keep the fire alive within you!\n\nLet’s face failure head-on because that’s where growth happens.\n\nRemember, failure teaches us valuable lessons. Keep pushing through and don’t stop until we reach our goals."
+  },
+  {
+    "case": "2_english_kathak_60s",
+    "language": "en",
+    "requestedDurationSec": 60,
+    "expectedWordRange": [
+      125,
+      145
+    ],
+    "actualWordCount": 163,
+    "estimatedSpeakingDurationSec": 72,
+    "ragStatus": "RETRIEVED",
+    "ragRelevance": "RELEVANT",
+    "includedSources": [
+      "Kathak Chakkars (High-Speed Pirouettes)",
+      "Alapadma Mudra (Blooming Lotus)"
+    ],
+    "excludedSources": [
+      "Mayura Mudra (Peacock Grace)",
+      "Luxury Dance Decorum Standard"
+    ],
+    "inferenceTimeMs": 15257,
+    "retries": 1,
+    "validation": {
+      "passed": false,
+      "contentAcceptable": true,
+      "warnings": [
+        "Script is slightly longer than requested 60s target (163 words vs 125-145)."
+      ],
+      "targetWordRange": [
+        125,
+        145
+      ],
+      "contentFormatting": {
+        "passed": true,
+        "warnings": []
+      },
+      "language": {
+        "passed": true,
+        "warnings": []
+      },
+      "duration": {
+        "passed": false,
+        "status": "SLIGHTLY_LONG",
+        "targetWordRange": [
+          125,
+          145
+        ],
+        "actualWordCount": 163,
+        "requestedDurationSec": 60,
+        "estimatedDurationSec": 72,
+        "warning": "Script is slightly longer than requested 60s target (163 words vs 125-145)."
+      },
+      "retries": 1,
+      "ragRelevance": {
+        "status": "RELEVANT",
+        "passed": true,
+        "excludedCount": 2
+      }
+    },
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "title": "Dancing Gracefully",
+    "script": "*Opening*\n\nIn vibrant India's heart, where stories twist with time,\nLies the land of ancient dances that still enchant.\nKathak, a tale as old as the earth itself—\nA dance of light, a rhythm that’s never quite right.\n\nImagine the feet, so swift and artfully spun,\nOn the ground where dancers’ grace do run.\nThe chakkars, pirouettes with such keen focus,\nThat silk skirts fan out in 360-degree scope.\nEach spin, a symphony of movement’s power.\n\nFrom the very first steps to the final note,\nA journey through practice, where each step is grown.\nWith discipline and daily grace as your guide,\nThe chakkars will lead you on this path so right.\nEvery pirouette learned by heart, every move precise,\nIn Kathak, learning grace is a must.\n\n*Closing*\n\nSo let’s dance with the feet that know no rest,\nLet’s embrace the art of disciplined grace.\nWith each chakkar, we reach for perfection's hand,\nAnd in the rhythm, find the joy and the end."
+  },
+  {
+    "case": "3_english_brand_character_45s",
+    "language": "en",
+    "requestedDurationSec": 45,
+    "expectedWordRange": [
+      94,
+      109
+    ],
+    "actualWordCount": 155,
+    "estimatedSpeakingDurationSec": 69,
+    "ragStatus": "RETRIEVED",
+    "ragRelevance": "RELEVANT",
+    "includedSources": [
+      "Character: Meera",
+      "Brand: Aarav Wellness"
+    ],
+    "excludedSources": [],
+    "inferenceTimeMs": 11966,
+    "retries": 1,
+    "validation": {
+      "passed": false,
+      "contentAcceptable": true,
+      "warnings": [
+        "Script is longer than requested 45s target (155 words vs 94-109)."
+      ],
+      "targetWordRange": [
+        94,
+        109
+      ],
+      "contentFormatting": {
+        "passed": true,
+        "warnings": []
+      },
+      "language": {
+        "passed": true,
+        "warnings": []
+      },
+      "duration": {
+        "passed": false,
+        "status": "TOO_LONG",
+        "targetWordRange": [
+          94,
+          109
+        ],
+        "actualWordCount": 155,
+        "requestedDurationSec": 45,
+        "estimatedDurationSec": 69,
+        "warning": "Script is longer than requested 45s target (155 words vs 94-109)."
+      },
+      "retries": 1,
+      "ragRelevance": {
+        "status": "RELEVANT",
+        "passed": true,
+        "excludedCount": 0
+      }
+    },
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "title": "Introduction to Meera",
+    "script": "Meera from Aarav Wellness is your go-to storyteller and mindful coach. Every morning, she starts with five quiet minutes of reflection. This practice helps her reset her focus, ensuring clarity and calm throughout the day.\n\nIn a cozy corner, you can see Meera sitting quietly in her office, surrounded by books and journals. She takes a deep breath, letting go of any tension from the previous night's tasks or thoughts. With each quiet minute, she practices mindfulness exercises to center herself. These simple yet effective techniques help her maintain focus throughout the day.\n\nThis morning ritual is not just about meditation; it’s a way for Meera to connect with her mind and body. It reminds her that small moments can lead to significant changes in how she handles challenges later on. So, whether you’re looking to improve your mornings or your overall well-being, five quiet minutes each day can make a big difference.\n\n**[Narration Pause"
+  },
+  {
+    "case": "4_bengali_motivational_40s",
+    "language": "bn",
+    "requestedDurationSec": 40,
+    "expectedWordRange": [
+      70,
+      87
+    ],
+    "actualWordCount": 20,
+    "estimatedSpeakingDurationSec": 10,
+    "ragStatus": "NO_RELEVANT_CONTEXT",
+    "ragRelevance": "LOW_RELEVANCE",
+    "includedSources": [],
+    "excludedSources": [
+      "Alapadma Mudra (Blooming Lotus)",
+      "Mayura Mudra (Peacock Grace)",
+      "Kathak Chakkars (High-Speed Pirouettes)",
+      "Flamenco Zapateado (Syncopated Footwork)",
+      "Afro-Fusion Torso & Shoulder Ripple",
+      "Contemporary Gravity Suspension & Drop",
+      "The Unbroken Eye Contact Pivot",
+      "The Silhouette-to-Spotlight Reveal"
+    ],
+    "inferenceTimeMs": 10782,
+    "retries": 1,
+    "validation": {
+      "passed": false,
+      "contentAcceptable": true,
+      "warnings": [
+        "Script is shorter than requested 40s target (20 words vs 70-87)."
+      ],
+      "targetWordRange": [
+        70,
+        87
+      ],
+      "contentFormatting": {
+        "passed": true,
+        "warnings": []
+      },
+      "language": {
+        "passed": true,
+        "warnings": []
+      },
+      "duration": {
+        "passed": false,
+        "status": "TOO_SHORT",
+        "targetWordRange": [
+          70,
+          87
+        ],
+        "actualWordCount": 20,
+        "requestedDurationSec": 40,
+        "estimatedDurationSec": 10,
+        "warning": "Script is shorter than requested 40s target (20 words vs 70-87)."
+      },
+      "retries": 1,
+      "ragRelevance": {
+        "status": "LOW_RELEVANCE",
+        "passed": true,
+        "excludedCount": 8
+      }
+    },
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "title": "শিক্ষা এবং যোগান্ত",
+    "script": "সম্ভবত, আপনি মেয়াদের প্রথম খুলে দেওয়া হওয়া শিক্ষা যা ব্যর্থতামূলক। আশা করি, এটা প্রথম খুলে দেওয়া হওয়া শিক্ষা সবচেয়ে বেশি"
+  }
+]

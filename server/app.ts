@@ -10,8 +10,20 @@ import { createContentEngineRouter } from './content_engine.js';
 import { createJobsRouter } from './jobs.js';
 import { createExperimentsRouter } from './experiments.js';
 import { createMotionStudioRouter } from './motion_studio.js';
+import { createNarrationStudioRouter } from './narration_studio.js';
 import { createVideoStudioRouter } from './video_studio.js';
+import { createAdminRouter } from './admin_routes.js';
+import {
+  hasPermission,
+  requireAuth,
+  resolveSessionAuth,
+  type AuthenticatedRequest,
+} from './authz.js';
 import { CapabilityService } from './runtime/capability_service.js';
+import { AdaptiveExecutionPlanner } from './runtime/adaptive_planner.js';
+import { createAdaptiveRouter } from './adaptive_routes.js';
+import { createConnectedWorkflowRouter } from './connected_routes.js';
+import { RAGEngine } from './providers/rag_engine.js';
 
 const hash = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 const hashPw = (pw: string) => { const s = crypto.randomBytes(16).toString('hex'); return s + ':' + crypto.scryptSync(pw, s, 64).toString('hex'); };
@@ -19,8 +31,9 @@ const checkPw = (pw: string, st: string) => { const [s, h] = st.split(':'); retu
 const cred = z.object({ email: z.string().email(), password: z.string().min(8) });
 const str = z.string().max(2000).optional(), num = z.number().int().min(0).max(120).optional(), list = z.array(z.string().max(200)).max(50).default([]);
 
-export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: string; providers?: { llm?: any; ragEngine?: any; coordinator?: any; capabilityService?: CapabilityService } } = {}) {
+export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: string; providers?: { llm?: any; ragEngine?: any; coordinator?: any; capabilityService?: CapabilityService; adaptivePlanner?: AdaptiveExecutionPlanner; narrationService?: any } } = {}) {
   const capabilityService = opts.providers?.capabilityService ?? new CapabilityService();
+  const adaptivePlanner = opts.providers?.adaptivePlanner ?? new AdaptiveExecutionPlanner({ capabilityService, coordinator: opts.providers?.coordinator });
   const app = express();
   app.use(express.json({ limit: '100mb' }));
   // CSRF: mutations must be JSON (cross-site forms can't send it without CORS preflight) + SameSite=Lax cookie.
@@ -32,20 +45,18 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
     db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(token), userId, Date.now() + 7 * 864e5);
     res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${opts.secureCookie ? '; Secure' : ''}`);
   };
-  const auth = (req: Request, res: Response, next: NextFunction) => {
-    const t = /(?:^|; )sid=([a-f0-9]+)/.exec(req.headers.cookie ?? '')?.[1];
-    const s = t && (db.prepare('SELECT userId FROM sessions WHERE tokenHash=? AND expiresAt>?').get(hash(t), Date.now()) as { userId: number } | undefined);
-    if (!s) return res.status(401).json({ error: 'not signed in' });
-    (req as Request & { userId: number }).userId = s.userId; next();
-  };
+  const auth = requireAuth(db);
 
   app.post('/api/auth/register', (req, res) => {
+    if (req.body && (req.body.role !== undefined || req.body.tenantId !== undefined)) {
+      return res.status(400).json({ error: 'cannot assign privileged role or tenant during public registration' });
+    }
     const p = cred.safeParse(req.body);
     if (!p.success) return res.status(400).json({ error: 'valid email and 8+ char password required' });
-    // Single-owner tool: only the first account may self-register.
+    // Single-owner tool: only the first account may self-register as NORMAL_USER.
     if ((db.prepare('SELECT COUNT(*) c FROM users').get() as { c: number }).c > 0) return res.status(403).json({ error: 'registration closed' });
-    const id = db.prepare('INSERT INTO users(email,passwordHash) VALUES(?,?)').run(p.data.email.toLowerCase(), hashPw(p.data.password)).lastInsertRowid as number;
-    setCookie(res, id); res.status(201).json({ id, email: p.data.email });
+    const id = db.prepare("INSERT INTO users(email,passwordHash,role) VALUES(?,?,'NORMAL_USER')").run(p.data.email.toLowerCase(), hashPw(p.data.password)).lastInsertRowid as number;
+    setCookie(res, id); res.status(201).json({ id, email: p.data.email, role: 'NORMAL_USER' });
   });
   app.post('/api/auth/login', (req, res) => {
     const p = cred.safeParse(req.body), key = req.ip ?? '';
@@ -55,12 +66,44 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
     fails.delete(key); setCookie(res, u.id); res.json({ id: u.id });
   });
   app.post('/api/auth/logout', (req, res) => { const t = /sid=([a-f0-9]+)/.exec(req.headers.cookie ?? '')?.[1]; if (t) db.prepare('DELETE FROM sessions WHERE tokenHash=?').run(hash(t)); res.json({ ok: true }); });
-  app.get('/api/auth/me', auth, (req, res) => res.json(db.prepare('SELECT id,email FROM users WHERE id=?').get(uid(req))));
+  app.get('/api/auth/me', auth, (req: AuthenticatedRequest, res) => {
+    const ctx = req.auth!;
+    res.json({
+      id: ctx.userId,
+      email: ctx.email,
+      role: ctx.role,
+      tenantId: ctx.tenantId,
+      permissions: ctx.permissions,
+    });
+  });
   app.get('/api/health', (_q, res) => execFile('ffmpeg', ['-version'], (err, out) => res.json({ ok: true, ffmpeg: err ? null : out.split('\n')[0] })));
   app.get('/api/capabilities', async (req, res) => {
     try {
       const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
       const capabilities = await capabilityService.getCapabilities(refresh);
+      const authCtx = resolveSessionAuth(db, req);
+      if (authCtx && !hasPermission(authCtx, 'ADMIN_SYSTEM_DIAGNOSTICS')) {
+        // Customer-safe summary: strip host hardware, paths, and model hashes
+        const safeFeatures: Record<string, any> = {};
+        for (const [k, v] of Object.entries<any>(capabilities.features || {})) {
+          const isOk = v?.status === 'AVAILABLE' || v?.status === 'AVAILABLE_WITH_LIMITATIONS' || v?.status === 'FALLBACK_AVAILABLE';
+          safeFeatures[k] = {
+            status: v?.status || 'NOT_IMPLEMENTED',
+            reason: isOk
+              ? 'Available on this device.'
+              : 'Requires a compatible device or is not enabled on this machine.',
+            limitations: [],
+            checkedAt: v?.checkedAt,
+          };
+        }
+        return res.json({
+          schemaVersion: capabilities.schemaVersion,
+          detectedAt: capabilities.detectedAt,
+          cached: capabilities.cached,
+          sanitizedForWorkspace: true,
+          features: safeFeatures,
+        });
+      }
       res.json(capabilities);
     } catch {
       res.status(503).json({ error: 'CAPABILITY_PROBE_FAILED', message: 'Runtime capability probe failed.' });
@@ -96,6 +139,7 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
     const hasAnimTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_animations'").get();
     const hasVideoTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_videos'").get();
     const hasComfyJobsTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='comfyui_jobs'").get();
+    const hasNarrationTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='narration_projects'").get();
 
     let belongsToOtherUser = false;
     if (hasCharTable) {
@@ -113,6 +157,14 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
     if (!belongsToOtherUser && hasComfyJobsTable) {
       const otherComfy = db.prepare('SELECT ownerId FROM comfyui_jobs WHERE ownerId != ? AND outputFilename = ?').get(userId, filename);
       if (otherComfy) belongsToOtherUser = true;
+    }
+    if (!belongsToOtherUser && hasNarrationTable) {
+      const otherNarration = db
+        .prepare(
+          'SELECT ownerId FROM narration_projects WHERE ownerId != ? AND (audioWavUrl LIKE ? OR audioMp3Url LIKE ? OR subtitleSrtUrl LIKE ?)'
+        )
+        .get(userId, `%${filename}%`, `%${filename}%`, `%${filename}%`);
+      if (otherNarration) belongsToOtherUser = true;
     }
 
     if (belongsToOtherUser) {
@@ -225,7 +277,19 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
   api.use('/', createJobsRouter(db));
   api.use('/experiments', createExperimentsRouter(db, { baseDir: opts.modelsDir }));
   api.use('/motion', createMotionStudioRouter(db, opts.providers?.coordinator));
+  api.use('/narration', createNarrationStudioRouter(db, opts.providers));
   api.use('/videos', createVideoStudioRouter(db, opts.providers?.coordinator));
+  api.use('/adaptive', createAdaptiveRouter(db, adaptivePlanner));
+  api.use(
+    '/workflow',
+    createConnectedWorkflowRouter(db, {
+      ragEngine: opts.providers?.ragEngine ?? new RAGEngine(db),
+      coordinator: opts.providers?.coordinator,
+      narrationService: opts.providers?.narrationService,
+      planner: adaptivePlanner,
+    })
+  );
+  api.use('/admin', createAdminRouter(db, { capabilityService, coordinator: opts.providers?.coordinator }));
   app.use('/api', api);
   app.use('/api', (_q, res) => res.status(404).json({ error: 'not found' }));
 

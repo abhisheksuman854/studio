@@ -1,0 +1,22 @@
+{
+  "piperAvailable": true,
+  "checks": [
+    {
+      "label": "English Motivational Benchmark (en_US_ljspeech_medium)",
+      "wavBytes": 2946678,
+      "mp3Bytes": 560590,
+      "srtBytes": 1575,
+      "ffprobeWavDurationSec": 66.82,
+      "ffprobeMp3DurationSec": 66.82,
+      "segmentCount": 15,
+      "srtPreview": "1\n00:00:00,000 --> 00:00:03,019\nWhat is the single biggest thing you’ve learned from failing?\n\n2\n00:00:03,369 --> 00:00:04,437\nOpening Question:\n\n3\n00:00:04,787 --> 00:00:07,654\nWhat does it take to keep going after falling down?\n\n4\n00:00:08,004 --> 00:00:08,689\nNarration:\n\n5\n00:00:09,039 --> 00:00:"
+    },
+    {
+      "label": "Bengali Voice Check (bn_BD_google_medium)",
+      "wavBytes": 259738,
+      "mp3Bytes": 45721,
+      "ffprobeWavDurationSec": 5.89,
+      "segmentCount": 2
+    }
+  ]
+}

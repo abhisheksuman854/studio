@@ -180,13 +180,25 @@ export class RAGEngine {
     const minScore = options?.minScore ?? 1.0;
     const userId = options?.userId;
 
-    // Tokenize query
-    const stopwords = new Set(['the', 'and', 'with', 'for', 'that', 'this', 'from', 'into', 'scene', 'dance', 'dancer']);
-    const queryTokens = query
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter((t) => t.length > 2 && !stopwords.has(t));
+    // Tokenize query (filter common English instruction/function words to prevent false substring hits)
+    const stopwords = new Set([
+      'the', 'and', 'with', 'for', 'that', 'this', 'from', 'into', 'about', 'your', 'they', 'them', 'their',
+      'what', 'when', 'where', 'which', 'while', 'make', 'makes', 'made', 'create', 'write', 'tell', 'give',
+      'keep', 'start', 'stop', 'use', 'using', 'used', 'like', 'real', 'very', 'more', 'most', 'some', 'many',
+      'each', 'every', 'other', 'such', 'only', 'also', 'than', 'then', 'will', 'would', 'could', 'should',
+      'have', 'has', 'had', 'been', 'being', 'were', 'are', 'was', 'how', 'why', 'who', 'but', 'not', 'you',
+      'our', 'out', 'can', 'all', 'one', 'two', 'scene', 'dance', 'dancer', 'narration', 'script', 'second',
+      'seconds', 'minute', 'minutes', 'spoken', 'english', 'natural', 'human', 'speaker', 'audience',
+    ]);
+    const queryTokens = Array.from(
+      new Set(
+        query
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((t) => t.length > 2 && !stopwords.has(t))
+      )
+    );
 
     // Base query enforces tenant boundary and quarantine status at the SQL layer
     let sql = 'SELECT * FROM rag_knowledge WHERE ';
@@ -228,23 +240,27 @@ export class RAGEngine {
 
     for (const row of rows) {
       const tags: string[] = JSON.parse(row.tags || '[]');
-      const titleLower = row.title.toLowerCase();
-      const contentLower = row.content.toLowerCase();
+      const metadataObj: Record<string, any> = JSON.parse(row.metadata || '{}');
+      const titleLower = String(row.title || '').toLowerCase();
+      const contentLower = String(row.content || '').toLowerCase();
+      const metaLower = Object.values(metadataObj).map((v) => String(v ?? '')).join(' ').toLowerCase();
 
       let score = 0;
       const matchedTokens: string[] = [];
 
       for (const token of queryTokens) {
-        if (tags.some((tag) => {
+        const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const wordRe = new RegExp(`\\b${escaped}\\b`, 'i');
+        const tagHit = tags.some((tag) => {
           const tLower = tag.toLowerCase();
-          return tLower === token || tLower.includes(token);
-        })) {
-          score += 3.0;
+          return tLower === token || tLower.split(/\s+/).some((w) => w === token);
+        });
+        const titleHit = wordRe.test(titleLower);
+        if (tagHit || titleHit) {
+          if (tagHit) score += 3.0;
+          if (titleHit) score += 2.0;
           if (!matchedTokens.includes(token)) matchedTokens.push(token);
-        } else if (titleLower.includes(token)) {
-          score += 2.0;
-          if (!matchedTokens.includes(token)) matchedTokens.push(token);
-        } else if (contentLower.includes(token)) {
+        } else if (wordRe.test(contentLower) || wordRe.test(metaLower)) {
           score += 1.0;
           if (!matchedTokens.includes(token)) matchedTokens.push(token);
         }
@@ -258,7 +274,7 @@ export class RAGEngine {
             isSystemDefault: Boolean(row.isSystemDefault),
             isQuarantined: Boolean(row.isQuarantined),
             tags,
-            metadata: JSON.parse(row.metadata || '{}'),
+            metadata: metadataObj,
           },
           score,
           matchedTokens,

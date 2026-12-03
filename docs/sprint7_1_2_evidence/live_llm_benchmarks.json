@@ -1,0 +1,106 @@
+[
+  {
+    "case": "1_general_motivational_overcoming_failure",
+    "requestedDurationSec": 60,
+    "expectedWordRange": [
+      125,
+      145
+    ],
+    "actualWordCount": 178,
+    "estimatedSpeakingDurationSec": 79,
+    "ragStatus": "NO_RELEVANT_CONTEXT",
+    "ragRelevance": "LOW_RELEVANCE",
+    "includedSources": [],
+    "excludedSources": [
+      "Afro-Fusion Torso & Shoulder Ripple",
+      "Luxury Dance Decorum Standard"
+    ],
+    "inferenceTimeMs": 16016,
+    "correctiveRegenerationOccurred": true,
+    "retries": 1,
+    "validation": {
+      "passed": true,
+      "warnings": [],
+      "targetWordRange": [
+        125,
+        145
+      ],
+      "retries": 1
+    },
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "title": "Overcoming Failure",
+    "script": "What is the single biggest thing you’ve learned from failing?\n\nOpening Question:\nWhat does it take to keep going after falling down?\n\nNarration:\n\"Failure isn’t just about being wrong; it’s an opportunity for growth and self-discovery. Each mistake teaches us something valuable, refining our skills and making us stronger.\n\nImagine if every step forward involved a few steps back. It’s okay to feel defeated sometimes because it means you’re moving closer to your goal. Every setback is another chance to learn from what didn’t work.\n\nSo here’s the real truth: failure isn’t about being perfect; it’s about trying our best and learning from all of it. Each step forward, even when it feels like a drop in the bucket, makes us stronger.\"\n\n\"Keep pushing forward because every step you take is another chance to grow. You are not defined by what you fail but by how much you learn from it.\n\nSo next time you feel discouraged or defeated, remember that failure is just another lesson waiting to be learned. And keep moving forward with confidence and determination.\""
+  },
+  {
+    "case": "2_kathak_dance_narration",
+    "requestedDurationSec": 60,
+    "expectedWordRange": [
+      125,
+      145
+    ],
+    "actualWordCount": 190,
+    "estimatedSpeakingDurationSec": 84,
+    "ragStatus": "RETRIEVED",
+    "ragRelevance": "RELEVANT",
+    "includedSources": [
+      "Kathak Chakkars (High-Speed Pirouettes)",
+      "Alapadma Mudra (Blooming Lotus)"
+    ],
+    "excludedSources": [
+      "Mayura Mudra (Peacock Grace)",
+      "Luxury Dance Decorum Standard"
+    ],
+    "inferenceTimeMs": 15601,
+    "correctiveRegenerationOccurred": true,
+    "retries": 1,
+    "validation": {
+      "passed": false,
+      "warnings": [
+        "Script is longer than expected for 60s (190 words vs target 125-145)."
+      ],
+      "targetWordRange": [
+        125,
+        145
+      ],
+      "retries": 1
+    },
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "title": "Graceful Steps",
+    "script": "In the vibrant heart of India, where rhythm meets spirituality, there's a dance that whispers tales of discipline and beauty. Let’s embark on this journey to explore Kathak, the art form that transcends boundaries.\n\nKathak is not just a performance; it's a journey through time, space, and emotion. Each step, each pose tells a story. The chakkars—high-speed pirouettes performed with such grace and precision—are the essence of this dance. They are more than mere spins; they're moments where every fiber of your being aligns to create a spectacle that leaves audiences in awe.\n\nThe Alapadma Mudra, hands forming the blooming lotus gesture, is not just a hand position but a testament to grace and beauty. It's a reminder that with discipline comes revelation—each movement revealing more layers of skill and artistry.\n\nThrough daily practice, you learn to control your body’s movements, from the smallest details to the grandest gestures. Discipline isn’t about strict rules; it’s about understanding what makes the dance flow naturally. Each chakar is a testament to dedication, each Alapadma mudra a symbol of inner beauty and strength.\n\nSo, let's step into this world where every movement tells"
+  },
+  {
+    "case": "3_brand_and_character_narration",
+    "requestedDurationSec": 45,
+    "expectedWordRange": [
+      94,
+      109
+    ],
+    "actualWordCount": 121,
+    "estimatedSpeakingDurationSec": 54,
+    "ragStatus": "RETRIEVED",
+    "ragRelevance": "RELEVANT",
+    "includedSources": [
+      "Character: Meera",
+      "Brand: Aarav Wellness"
+    ],
+    "excludedSources": [],
+    "inferenceTimeMs": 5413,
+    "correctiveRegenerationOccurred": false,
+    "retries": 0,
+    "validation": {
+      "passed": true,
+      "warnings": [],
+      "targetWordRange": [
+        94,
+        109
+      ],
+      "retries": 0
+    },
+    "model": "qwen2.5:1.5b",
+    "isLlmGenerated": true,
+    "title": "Meera from Aarav Wellness and how five quiet minutes each morning resets focus",
+    "script": "Meera, Storyteller and Mindful Coach\n\n*In a warm, calm space, Meera sits quietly in her corner of the office. She looks thoughtful as she speaks.*\n\n*The narration begins with a gentle introduction to Meera from Aarav Wellness, where she is a storyteller and mindful coach, focusing on practical daily reflection and mindfulness practices.*\n\n*Meera speaks with an empathetic tone, observing and guiding others towards a more focused and grounded life.*\n\n*She emphasizes the importance of five quiet minutes each morning as a reset for focus. This practice helps set her up for productive days ahead.*\n\n*The narration concludes with Meera's reassuring words, encouraging listeners to incorporate this simple yet effective habit into their daily routines.*\n\n**END OF NARRATION**\n\n94-109 words total."
+  }
+]

@@ -1,0 +1,71 @@
+1
+00:00:00,000 --> 00:00:00,871
+Opening Hook:
+
+2
+00:00:01,221 --> 00:00:06,921
+"Imagine standing on a stage in front of an audience, ready to perform your finest dance move - that's you!
+
+3
+00:00:07,271 --> 00:00:11,962
+Now, let me tell you something - it's not how high you jump or the length of your leap.
+
+4
+00:00:12,312 --> 00:00:14,727
+It’s what happens when you land back down."
+
+5
+00:00:15,077 --> 00:00:16,423
+Body Paragraph 1:
+
+6
+00:00:16,773 --> 00:00:24,831
+"The truth is, falling down and crashing into a wall can be an even more rewarding experience than soaring through the air.
+
+7
+00:00:25,181 --> 00:00:29,674
+You learn to adapt, overcome, and find new ways forward from those moments.
+
+8
+00:00:30,024 --> 00:00:40,693
+Remember, each failure is just another step towards success because it teaches us valuable lessons that transform our weaknesses into strengths."
+
+9
+00:00:41,043 --> 00:00:42,622
+Body Paragraph 2:
+
+10
+00:00:42,972 --> 00:00:49,079
+"Every time you fail, take a moment to breathe deeply and visualize landing safely on your feet.
+
+11
+00:00:49,429 --> 00:00:53,725
+Visualize how you can use this experience to improve next time.
+
+12
+00:00:54,075 --> 00:00:59,648
+It’s like planting seeds; they only grow stronger after being ground with the earth of failure."
+
+13
+00:00:59,998 --> 00:01:01,042
+Closing Remark:
+
+14
+00:01:01,392 --> 00:01:05,920
+"The key is not just surviving but thriving from every fall.
+
+15
+00:01:06,270 --> 00:01:16,336
+The beauty lies in recognizing that failures are not the end, but rather stepping stones leading towards a brighter future and uncharted territory waiting to be discovered.
+
+16
+00:01:16,686 --> 00:01:24,964
+Remember, you don’t have to dance like everyone else because their moves were pre-programmed; it’s about embracing your unique path with resilience."
+
+17
+00:01:25,314 --> 00:01:25,860
+Title:
+
+18
+00:01:26,210 --> 00:01:29,507
+A Journey of Resilience: Overcoming Failure

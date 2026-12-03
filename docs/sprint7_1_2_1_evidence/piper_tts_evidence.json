@@ -1,0 +1,29 @@
+{
+  "piperAvailable": true,
+  "checks": [
+    {
+      "label": "English Motivational (1.0x)",
+      "wavFile": "narration_undefined_1796196366355_afa3fa.wav",
+      "mp3File": "narration_undefined_1796196366355_afa3fa.mp3",
+      "srtFile": "narration_undefined_1796196366355_afa3fa.srt",
+      "wavBytes": 2611754,
+      "mp3Bytes": 493682,
+      "srtBytes": 1360,
+      "ffprobeWavDurationSec": 59.22,
+      "ffprobeMp3DurationSec": 59.22,
+      "segmentCount": 14
+    },
+    {
+      "label": "Bengali Motivational Narration (bn_BD_google_medium, 1.0x)",
+      "wavFile": "narration_undefined_1796196379142_9faf55.wav",
+      "mp3File": "narration_undefined_1796196379142_9faf55.mp3",
+      "srtFile": "narration_undefined_1796196379142_9faf55.srt",
+      "wavBytes": 375450,
+      "mp3Bytes": 70388,
+      "srtBytes": 402,
+      "ffprobeWavDurationSec": 8.51,
+      "ffprobeMp3DurationSec": 8.51,
+      "segmentCount": 2
+    }
+  ]
+}
