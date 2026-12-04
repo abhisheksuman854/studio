@@ -6,24 +6,43 @@ import { RAGEngine } from './providers/rag_engine.js';
 import {
   APPROVED_PIPER_VOICES,
   checkPiperAvailability,
+  getAvailableVoicesForLanguage,
+  sanitizePiperCapabilitiesForClient,
   synthesizeNarrationAudio,
+  validateVoiceSelectionForLanguage,
 } from './providers/piper_tts.js';
-import { NarrationService } from './providers/narration_service.js';
+import { NarrationService, validateGeneratedScript } from './providers/narration_service.js';
 
 export function createNarrationStudioRouter(
   db: DB,
-  providers?: { ragEngine?: RAGEngine; coordinator?: any; narrationService?: NarrationService }
+  providers?: {
+    ragEngine?: RAGEngine;
+    coordinator?: any;
+    narrationService?: NarrationService;
+    piperAvailabilityCheck?: typeof checkPiperAvailability;
+  }
 ): Router {
   const router = Router();
   const ragEngine = providers?.ragEngine ?? new RAGEngine(db);
   const narration = providers?.narrationService ?? new NarrationService(db, ragEngine, providers?.coordinator);
+  const getPiperAvailability = providers?.piperAvailabilityCheck ?? checkPiperAvailability;
 
   router.get('/capabilities', (_req: Request, res: Response) => {
-    const piper = checkPiperAvailability();
+    const rawPiper = getPiperAvailability();
+    const piper = sanitizePiperCapabilitiesForClient(rawPiper);
+    const installedVoices = Object.values(APPROVED_PIPER_VOICES).filter((v) =>
+      piper.installedVoices.includes(v.id)
+    );
     res.json({
       ok: true,
       piper,
-      voices: Object.values(APPROVED_PIPER_VOICES),
+      voices: installedVoices,
+      installedVoices,
+      voicesByLanguage: {
+        en: getAvailableVoicesForLanguage('en', piper.installedVoices),
+        bn: getAvailableVoicesForLanguage('bn', piper.installedVoices),
+        'en-bn': getAvailableVoicesForLanguage('en-bn', piper.installedVoices),
+      },
       llmModel: process.env.AURAVO_OLLAMA_MODEL || 'qwen2.5:1.5b',
     });
   });
@@ -117,6 +136,26 @@ export function createNarrationStudioRouter(
     if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0].message });
 
     const userId = uid(req);
+    if (parsed.data.isApproved) {
+      const existing = narration.getProject(id, userId);
+      if (!existing) return res.status(404).json({ error: 'Narration project not found' });
+      const scriptToApprove = (parsed.data.approvedScript ?? parsed.data.generatedScript ?? existing.approvedScript ?? existing.generatedScript ?? '').trim();
+      const val = validateGeneratedScript(scriptToApprove, {
+        targetDurationSec: parsed.data.targetDurationSec ?? existing.targetDurationSec,
+        language: (parsed.data.language ?? existing.language) as 'en' | 'bn' | 'en-bn',
+        topic: parsed.data.topic ?? existing.topic,
+        action: 'generate',
+      });
+      const severeLanguageRejection =
+        (parsed.data.language ?? existing.language) === 'bn' &&
+        (!/[\u0980-\u09FF]/.test(scriptToApprove) || Boolean(val.rejected && !val.truncated));
+      if (!scriptToApprove || severeLanguageRejection || val.truncated) {
+        return res.status(400).json({
+          error: val.warnings[0] || 'Cannot approve an incomplete or language-invalid script.',
+          validation: val,
+        });
+      }
+    }
     const updated = narration.updateProject(id, userId, {
       ...parsed.data,
       status: parsed.data.isApproved ? 'SCRIPT_APPROVED' : undefined,
@@ -163,11 +202,18 @@ export function createNarrationStudioRouter(
       if (!c) return res.status(404).json({ error: 'Character not found' });
     }
 
-    const result = await narration.generateOrTransformScript({
-      ownerId: userId,
-      ...parsed.data,
-    });
-    res.json({ ok: true, result });
+    try {
+      const result = await narration.generateOrTransformScript({
+        ownerId: userId,
+        ...parsed.data,
+      });
+      res.json({ ok: true, result });
+    } catch (err: any) {
+      res.status(400).json({
+        error: err?.message || 'Script generation failed.',
+        preservesScript: true,
+      });
+    }
   });
 
   router.post('/projects/:id/synthesize', async (req: Request, res: Response) => {
@@ -203,6 +249,15 @@ export function createNarrationStudioRouter(
       return res.status(400).json({ error: 'Approved script is empty.' });
     }
 
+    if (audioMode !== 'music_only') {
+      const requestedVoice = parsed.data.voiceId || project.ttsVoice || (project.language === 'bn' ? 'bn_BD_google_medium' : 'en_US_ljspeech_medium');
+      const piper = getPiperAvailability();
+      const voiceCheck = validateVoiceSelectionForLanguage(requestedVoice, project.language, piper.installedVoices);
+      if (!voiceCheck.ok) {
+        return res.status(400).json({ error: voiceCheck.error });
+      }
+    }
+
     try {
       const audioRes = await synthesizeNarrationAudio({
         ownerId: userId,
@@ -221,6 +276,9 @@ export function createNarrationStudioRouter(
         coordinator: providers?.coordinator,
       });
 
+      const estDur = project.llmMetadata?.estimatedDurationSec ?? null;
+      const deviationSec = Number((audioRes.durationSec - project.targetDurationSec).toFixed(2));
+      const withinTolerance = Math.abs(deviationSec) <= Math.max(8, Math.round(project.targetDurationSec * 0.2));
       const updated = narration.updateProject(project.id, userId, {
         ttsEngine: audioRes.ttsEngine,
         ttsVoice: audioRes.voiceId,
@@ -231,6 +289,16 @@ export function createNarrationStudioRouter(
         audioDurationSec: audioRes.durationSec,
         subtitleSrtUrl: audioRes.srtUrl,
         segmentTimings: audioRes.segments,
+        llmMetadata: {
+          ...(project.llmMetadata || {}),
+          audioDurationComparison: {
+            requestedDurationSec: project.targetDurationSec,
+            estimatedDurationSec: estDur,
+            actualAudioDurationSec: audioRes.durationSec,
+            deviationSec,
+            withinTolerance,
+          },
+        },
         status: 'AUDIO_READY',
       });
 

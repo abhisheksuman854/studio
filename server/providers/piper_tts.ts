@@ -13,10 +13,13 @@ const execFileAsync = promisify(execFile);
 export const PIPER_BIN_PATH = path.join(os.homedir(), '.local', 'share', 'auravo', 'workers', 'piper', '.venv', 'bin', 'piper');
 export const PIPER_VOICES_DIR = path.join(os.homedir(), '.local', 'share', 'auravo', 'workers', 'piper', 'voices');
 
+export type NarratorPresentation = 'female' | 'male' | 'neutral' | 'unspecified';
+
 export interface ApprovedPiperVoice {
   id: string;
   language: 'en' | 'bn';
   label: string;
+  presentation: NarratorPresentation;
   onnxFilename: string;
   configFilename: string;
   licence: string;
@@ -29,6 +32,7 @@ export const APPROVED_PIPER_VOICES: Record<string, ApprovedPiperVoice> = {
     id: 'en_US_ljspeech_medium',
     language: 'en',
     label: 'English (US) — LJSpeech Medium (Public Domain)',
+    presentation: 'female',
     onnxFilename: 'en_US-ljspeech-medium.onnx',
     configFilename: 'en_US-ljspeech-medium.onnx.json',
     licence: 'Public Domain (LJ Speech Dataset)',
@@ -39,6 +43,7 @@ export const APPROVED_PIPER_VOICES: Record<string, ApprovedPiperVoice> = {
     id: 'bn_BD_google_medium',
     language: 'bn',
     label: 'Bengali (BD/IN) — Google Medium (CC BY-SA 4.0 / CMU)',
+    presentation: 'unspecified',
     onnxFilename: 'bn_BD-google-medium.onnx',
     configFilename: 'bn_BD-google-medium.onnx.json',
     licence: 'CC BY-SA 4.0 (OpenSLR 37) / CMU License',
@@ -46,6 +51,77 @@ export const APPROVED_PIPER_VOICES: Record<string, ApprovedPiperVoice> = {
     commercialUse: true,
   },
 };
+
+export function getAvailableVoicesForLanguage(
+  language: 'en' | 'bn' | 'en-bn',
+  installedVoiceIds?: string[],
+  presentation?: 'any' | NarratorPresentation
+): {
+  voices: ApprovedPiperVoice[];
+  allLanguageVoices: ApprovedPiperVoice[];
+  availablePresentations: NarratorPresentation[];
+  presentationAvailable: boolean;
+  presentationNote?: string;
+} {
+  const installedSet = installedVoiceIds ? new Set(installedVoiceIds) : null;
+  const allLanguageVoices = Object.values(APPROVED_PIPER_VOICES).filter((v) => {
+    const langMatch = language === 'en-bn' ? v.language === 'en' || v.language === 'bn' : v.language === language;
+    const isInstalled = installedSet ? installedSet.has(v.id) : true;
+    return langMatch && isInstalled;
+  });
+
+  const availablePresentations = Array.from(new Set(allLanguageVoices.map((v) => v.presentation)));
+  if (!presentation || presentation === 'any') {
+    return {
+      voices: allLanguageVoices,
+      allLanguageVoices,
+      availablePresentations,
+      presentationAvailable: allLanguageVoices.length > 0,
+    };
+  }
+
+  const filtered = allLanguageVoices.filter((v) => v.presentation === presentation);
+  if (filtered.length === 0) {
+    return {
+      voices: [],
+      allLanguageVoices,
+      availablePresentations,
+      presentationAvailable: false,
+      presentationNote:
+        allLanguageVoices.length > 0
+          ? `No ${presentation} narrator voice is installed for ${language}. Available installed voice(s): ${allLanguageVoices.map((v) => v.label).join(', ')}.`
+          : `No Piper voice is installed for ${language}.`,
+    };
+  }
+
+  return {
+    voices: filtered,
+    allLanguageVoices,
+    availablePresentations,
+    presentationAvailable: true,
+  };
+}
+
+export function validateVoiceSelectionForLanguage(
+  voiceId: string,
+  language: 'en' | 'bn' | 'en-bn',
+  installedVoiceIds?: string[]
+): { ok: true; voice: ApprovedPiperVoice } | { ok: false; error: string } {
+  const voice = APPROVED_PIPER_VOICES[voiceId];
+  if (!voice) {
+    return { ok: false, error: `Unknown or unapproved narrator voice "${voiceId}".` };
+  }
+  if (installedVoiceIds && !installedVoiceIds.includes(voiceId)) {
+    return { ok: false, error: `Selected voice "${voice.label}" is not installed on this device.` };
+  }
+  if (language !== 'en-bn' && voice.language !== language) {
+    return {
+      ok: false,
+      error: `Selected voice "${voice.label}" (${voice.language}) is incompatible with script language "${language}".`,
+    };
+  }
+  return { ok: true, voice };
+}
 
 export interface NarrationSegmentTiming {
   index: number;
@@ -198,6 +274,25 @@ export function checkPiperAvailability(): {
     piperBin: PIPER_BIN_PATH,
     voicesDir: PIPER_VOICES_DIR,
     installedVoices,
+  };
+}
+
+export function sanitizePiperCapabilitiesForClient(piper: ReturnType<typeof checkPiperAvailability>): {
+  available: boolean;
+  installedVoices: string[];
+  reason?: string;
+} {
+  return {
+    available: piper.available,
+    installedVoices: [...piper.installedVoices],
+    ...(piper.available
+      ? {}
+      : {
+          reason:
+            piper.installedVoices.length === 0
+              ? 'No approved Piper voice models are currently installed on this device.'
+              : 'Local Piper TTS runtime is not available on this device.',
+        }),
   };
 }
 

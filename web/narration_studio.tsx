@@ -51,13 +51,30 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
   const [scenes, setScenes] = useState<any[]>([]);
   const [llmMeta, setLlmMeta] = useState<{
     isLlmGenerated?: boolean;
+    fallbackUsed?: boolean;
+    editedSinceGeneration?: boolean;
+    generationStatus?: string;
     llmProvider?: string;
     llmModel?: string;
     fallbackReason?: string;
+    rejectionReason?: string;
+    promptTokens?: number;
+    outputTokens?: number;
+    doneReason?: string;
+    tokenBudgetUsed?: number;
     elapsedMs?: number;
     wordCount?: number;
     estimatedDurationSec?: number;
-    validation?: { passed: boolean; contentAcceptable?: boolean; warnings: string[]; retries: number; targetWordRange?: [number, number] };
+    validation?: {
+      passed: boolean;
+      contentAcceptable?: boolean;
+      rejected?: boolean;
+      truncated?: boolean;
+      warnings: string[];
+      retries: number;
+      targetWordRange?: [number, number];
+      language?: { passed: boolean; warnings: string[] };
+    };
   } | null>(null);
   const [ragInfo, setRagInfo] = useState<{
     ragStatus: string;
@@ -67,6 +84,7 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
   } | null>(null);
 
   // Audio & TTS state
+  const [narratorPresentation, setNarratorPresentation] = useState<'any' | 'female' | 'male'>('any');
   const [voiceId, setVoiceId] = useState<string>('en_US_ljspeech_medium');
   const [ttsSpeed, setTtsSpeed] = useState<number>(1.0);
   const [pauseMs, setPauseMs] = useState<number>(350);
@@ -108,14 +126,41 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
     loadAll();
   }, [brandId]);
 
+  const availableLanguageVoices: any[] = (() => {
+    const byLang = caps?.voicesByLanguage?.[language]?.allLanguageVoices;
+    if (Array.isArray(byLang)) return byLang;
+    const pool = Array.isArray(caps?.installedVoices) && caps.installedVoices.length > 0
+      ? caps.installedVoices
+      : Array.isArray(caps?.voices)
+      ? caps.voices
+      : [];
+    return pool.filter((v: any) => (language === 'en-bn' ? v.language === 'en' || v.language === 'bn' : v.language === language));
+  })();
+
+  const filteredVoices: any[] =
+    narratorPresentation === 'any'
+      ? availableLanguageVoices
+      : availableLanguageVoices.filter((v: any) => v.presentation === narratorPresentation);
+
+  const presentationUnavailableNote =
+    narratorPresentation !== 'any' && filteredVoices.length === 0
+      ? `No ${narratorPresentation} narrator voice is installed for ${language === 'bn' ? 'Bengali' : language === 'en' ? 'English' : 'Mixed'}. Showing genuinely available installed voice(s) below.`
+      : null;
+
+  const selectableVoices: any[] = filteredVoices.length > 0 ? filteredVoices : availableLanguageVoices;
+
   useEffect(() => {
-    if (language === 'bn') setVoiceId('bn_BD_google_medium');
-    else setVoiceId('en_US_ljspeech_medium');
-  }, [language]);
+    if (selectableVoices.length > 0 && !selectableVoices.some((v: any) => v.id === voiceId)) {
+      setVoiceId(selectableVoices[0].id);
+    } else if (selectableVoices.length === 0) {
+      setVoiceId(language === 'bn' ? 'bn_BD_google_medium' : 'en_US_ljspeech_medium');
+    }
+  }, [language, narratorPresentation, caps]);
 
   const handleScriptAction = async (
     action: 'generate' | 'transform' | 'rewrite_section' | 'shorten' | 'expand' | 'change_tone'
   ) => {
+    if (generatingScript || synthesizingAudio || saving) return;
     const effectiveTopic = topic.trim() || title.trim() || 'Untitled Narration';
     if (!effectiveTopic && !sourceText.trim()) {
       setBanner({ type: 'error', text: 'Enter a topic/idea or existing text first.' });
@@ -147,9 +192,17 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
       setScenes(r.scenes || []);
       setLlmMeta({
         isLlmGenerated: r.isLlmGenerated,
+        fallbackUsed: r.fallbackUsed,
+        editedSinceGeneration: false,
+        generationStatus: r.generationStatus,
         llmProvider: r.llmProvider,
         llmModel: r.llmModel,
         fallbackReason: r.fallbackReason,
+        rejectionReason: r.rejectionReason,
+        promptTokens: r.promptTokens,
+        outputTokens: r.outputTokens,
+        doneReason: r.doneReason,
+        tokenBudgetUsed: r.tokenBudgetUsed,
         elapsedMs: r.elapsedMs,
         wordCount: r.wordCount,
         estimatedDurationSec: r.estimatedDurationSec,
@@ -161,13 +214,16 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
         ragSources: r.ragSources || [],
         excludedRagSources: r.excludedRagSources || [],
       });
+      const isRejectedOrTruncated = r.generationStatus === 'TRUNCATED' || r.generationStatus === 'REJECTED';
       setBanner({
-        type: r.isLlmGenerated ? (r.validation && !r.validation.passed ? 'info' : 'success') : 'info',
-        text: r.isLlmGenerated
+        type: isRejectedOrTruncated ? 'error' : r.isLlmGenerated ? (r.validation && !r.validation.passed ? 'info' : 'success') : 'info',
+        text: isRejectedOrTruncated
+          ? `Script needs attention (${r.generationStatus}): ${r.validation?.warnings?.[0] || r.rejectionReason || 'Output was incomplete or failed language checks.'}`
+          : r.isLlmGenerated
           ? r.validation && !r.validation.passed
-            ? `Script generated with a quality note: ${r.validation.warnings[0]}`
+            ? `Script generated with a note: ${r.validation.warnings[0]}`
             : `Script generated in ${(r.elapsedMs / 1000).toFixed(1)}s. Review and approve it in Step 2 before creating audio.`
-          : 'AI writer is currently unavailable. Showing a structured starter draft that you can edit freely.',
+          : `AI writer unavailable (${r.fallbackReason || 'offline'}). Showing a starter draft that you can edit freely.`,
       });
     } catch (err: any) {
       setBanner({ type: 'error', text: err?.message || 'Script generation failed.' });
@@ -307,7 +363,16 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
     setScriptText(p.approvedScript || p.generatedScript || '');
     setIsApproved(Boolean(p.isApproved));
     setScenes(p.scenes || []);
-    setLlmMeta(p.llmProvider ? { isLlmGenerated: p.llmProvider === 'OLLAMA_LOCAL', llmProvider: p.llmProvider, llmModel: p.llmModel } : null);
+    setLlmMeta(
+      p.llmProvider || p.llmMetadata
+        ? {
+            isLlmGenerated: p.llmProvider === 'OLLAMA_LOCAL',
+            llmProvider: p.llmProvider,
+            llmModel: p.llmModel,
+            ...(p.llmMetadata || {}),
+          }
+        : null
+    );
     setRagInfo({ ragStatus: (p.ragSources || []).length > 0 ? 'RETRIEVED' : 'NO_RELEVANT_CONTEXT', ragSources: p.ragSources || [] });
     if (p.ttsVoice) setVoiceId(p.ttsVoice);
     setTtsSpeed(p.ttsSpeed || 1.0);
@@ -494,12 +559,14 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
         <div className="card" style={{ padding: 20, border: '1px solid #1e293b', background: '#0d1322', display: 'flex', flexDirection: 'column', gap: 12 }}>
           {(() => {
             const liveWords = scriptText.trim() ? scriptText.trim().split(/\s+/).filter(Boolean).length : 0;
-            const wpm = language === 'en' ? 135 : 118;
+            const wpm = language === 'en' ? 135 : language === 'bn' ? 128 : 140;
             const liveEstSec = liveWords > 0 ? Math.max(3, Math.round((liveWords / wpm) * 60)) : 0;
             const minTarget = Math.max(18, Math.round((targetDurationSec / 60) * (language === 'en' ? 125 : 105)));
             const maxTarget = Math.max(minTarget + 10, Math.round((targetDurationSec / 60) * (language === 'en' ? 145 : 130)));
             const withinTarget = liveWords > 0 && liveWords >= minTarget && liveWords <= maxTarget;
             const contentOk = llmMeta?.validation?.contentAcceptable !== false;
+            const genStatus = llmMeta?.generationStatus;
+            const isBadGen = genStatus === 'TRUNCATED' || genStatus === 'REJECTED';
             return (
               <>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -511,18 +578,36 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
                       </span>
                     )}
                     {llmMeta && (
-                      <span className="badge" style={{ background: llmMeta.isLlmGenerated ? '#1e3a8a' : '#78350f', color: '#e2e8f0', fontSize: 11 }}>
-                        {llmMeta.isLlmGenerated ? 'AI Generated' : 'Starter Draft (Fallback)'}
+                      <span
+                        className="badge"
+                        style={{
+                          background: isBadGen ? '#7f1d1d' : llmMeta.isLlmGenerated ? '#1e3a8a' : '#78350f',
+                          color: '#e2e8f0',
+                          fontSize: 11,
+                        }}
+                      >
+                        {isBadGen
+                          ? genStatus === 'TRUNCATED'
+                            ? 'Truncated — Edit or Regenerate'
+                            : 'Rejected — Review Warnings'
+                          : llmMeta.editedSinceGeneration
+                          ? llmMeta.isLlmGenerated
+                            ? `Edited Manually (from ${llmMeta.llmModel || 'Local LLM'})`
+                            : 'Edited Manually (from Starter Draft)'
+                          : llmMeta.isLlmGenerated
+                          ? `AI (${llmMeta.llmModel || 'Local LLM'})`
+                          : 'Starter Draft (Fallback)'}
                       </span>
                     )}
                   </div>
                 </div>
 
                 {liveWords > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, fontSize: 12, color: '#cbd5e1', background: '#090d16', padding: '10px 12px', borderRadius: 6, border: '1px solid #1e293b' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8, fontSize: 12, color: '#cbd5e1', background: '#090d16', padding: '10px 12px', borderRadius: 6, border: '1px solid #1e293b' }}>
+                    <div>Language: <b>{language === 'bn' ? 'Bengali' : language === 'en' ? 'English' : 'Mixed'}</b></div>
                     <div>Requested: <b>{targetDurationSec}s</b></div>
                     <div>Words: <b>{liveWords}</b> <span style={{ color: '#94a3b8' }}>(target {minTarget}–{maxTarget})</span></div>
-                    <div>Est. speaking: <b>~{liveEstSec}s</b></div>
+                    <div>Est. speaking: <b>~{liveEstSec}s</b>{language === 'bn' ? ' (provisional)' : ''}</div>
                     <div style={{ color: withinTarget ? '#6ee7b7' : '#fbbf24', fontWeight: 700 }}>
                       {withinTarget
                         ? '✓ Duration within target'
@@ -533,15 +618,51 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
                   </div>
                 )}
 
-                {llmMeta?.validation && (!contentOk || !withinTarget) && (
-                  <div style={{ padding: '8px 10px', borderRadius: 6, background: 'rgba(245,158,11,0.12)', border: '1px solid #f59e0b', color: '#fde68a', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {llmMeta && (!contentOk || !withinTarget || isBadGen || llmMeta.editedSinceGeneration) && (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 6,
+                      background: isBadGen ? 'rgba(239,68,68,0.12)' : 'rgba(245,158,11,0.12)',
+                      border: `1px solid ${isBadGen ? '#ef4444' : '#f59e0b'}`,
+                      color: isBadGen ? '#fecaca' : '#fde68a',
+                      fontSize: 12,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
                     <div>
-                      <b>Content &amp; Formatting:</b> {contentOk ? '✓ Clean spoken script' : (llmMeta.validation.warnings || []).filter((w: string) => !w.includes('target')).join(' ')}
+                      <b>Script Check:</b>{' '}
+                      {contentOk && !isBadGen
+                        ? '✓ Clean spoken script'
+                        : (llmMeta.validation?.warnings || []).filter((w: string) => !w.includes('target')).join(' ') ||
+                          llmMeta.rejectionReason ||
+                          'Please edit or regenerate before approving.'}
                     </div>
                     {!withinTarget && (
                       <div>
                         <b>Duration Note:</b> Script is {liveWords} words (target {minTarget}–{maxTarget} for {targetDurationSec}s). Use Shorten/Expand or adjust Speech Speed in Step 3.
                       </div>
+                    )}
+                    {llmMeta && (
+                      <details style={{ marginTop: 2 }}>
+                        <summary style={{ cursor: 'pointer', color: '#93c5fd', fontSize: 11 }}>
+                          {llmMeta.editedSinceGeneration
+                            ? 'Historical details from previous generation (script edited since generation)'
+                            : 'Technical generation details'}
+                        </summary>
+                        <div style={{ marginTop: 4, fontSize: 11, color: '#cbd5e1' }}>
+                          {llmMeta.editedSinceGeneration ? 'Prior generation: ' : ''}
+                          Provider: {llmMeta.llmProvider || 'unknown'} · Model: {llmMeta.llmModel || 'none'} · Status: {llmMeta.generationStatus || 'unknown'}
+                          {typeof llmMeta.outputTokens === 'number'
+                            ? ` · Output tokens (prior gen): ${llmMeta.outputTokens}`
+                            : ''}
+                          {llmMeta.tokenBudgetUsed ? ` / ${llmMeta.tokenBudgetUsed} budget` : ''}
+                          {llmMeta.doneReason ? ` · Stop reason: ${llmMeta.doneReason}` : ''}
+                          {typeof llmMeta.elapsedMs === 'number' ? ` · ${(llmMeta.elapsedMs / 1000).toFixed(1)}s` : ''}
+                        </div>
+                      </details>
                     )}
                   </div>
                 )}
@@ -556,6 +677,17 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
             onChange={(e) => {
               setScriptText(e.target.value);
               setIsApproved(false);
+              setLlmMeta((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      editedSinceGeneration: true,
+                      doneReason: undefined,
+                      generationStatus: prev.generationStatus === 'TRUNCATED' ? 'LLM_SUCCESS' : prev.generationStatus,
+                      validation: prev.validation ? { ...prev.validation, truncated: false } : prev.validation,
+                    }
+                  : prev
+              );
             }}
             placeholder="Generated narration script will appear here. Edit freely, then click Approve Script."
           />
@@ -585,13 +717,27 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
 
           <h3 style={{ margin: 0, fontSize: 16, color: '#f8fafc' }}>Step 3 — Generate spoken audio</h3>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+            {availableLanguageVoices.length > 1 && (
+              <label style={{ fontSize: 12, color: '#cbd5e1' }}>
+                Narrator Presentation
+                <select className="input" value={narratorPresentation} onChange={(e) => setNarratorPresentation(e.target.value as any)}>
+                  <option value="any">Any Installed Voice</option>
+                  <option value="female">Female Narrator</option>
+                  <option value="male">Male Narrator</option>
+                </select>
+              </label>
+            )}
             <label style={{ fontSize: 12, color: '#cbd5e1' }}>
-              Voice
-              <select className="input" value={voiceId} onChange={(e) => setVoiceId(e.target.value)}>
-                {(caps?.voices || []).map((v: any) => (
-                  <option key={v.id} value={v.id}>{v.label}</option>
-                ))}
+              Voice ({language === 'bn' ? 'Bengali' : language === 'en' ? 'English' : 'English / Bengali'})
+              <select className="input" value={voiceId} onChange={(e) => setVoiceId(e.target.value)} disabled={selectableVoices.length === 0}>
+                {selectableVoices.length === 0 ? (
+                  <option value="">No installed voice for {language}</option>
+                ) : (
+                  selectableVoices.map((v: any) => (
+                    <option key={v.id} value={v.id}>{v.label}</option>
+                  ))
+                )}
               </select>
             </label>
             <label style={{ fontSize: 12, color: '#cbd5e1' }}>
@@ -603,6 +749,14 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
               </select>
             </label>
           </div>
+          {availableLanguageVoices.length === 1 && (
+            <div style={{ fontSize: 11, color: '#94a3b8' }}>
+              One installed voice is available for {language === 'bn' ? 'Bengali' : 'English'}: <b>{availableLanguageVoices[0].label}</b>.
+            </div>
+          )}
+          {presentationUnavailableNote && (
+            <div style={{ fontSize: 11, color: '#fbbf24' }}>{presentationUnavailableNote}</div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <label style={{ fontSize: 12, color: '#cbd5e1' }}>

@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { DB } from '../db.js';
 import type { ResourceCoordinator } from '../coordinator/coordinator.js';
 import type { Reservation } from '../coordinator/types.js';
-import type { RAGEngine } from './rag_engine.js';
+import { tokenizeUnicodeQuery, type RAGEngine } from './rag_engine.js';
 
 export type NarrationScriptAction =
   | 'generate'
@@ -46,9 +46,18 @@ export interface NarrationGenerationInput {
   characterId?: number | null;
 }
 
+export type GenerationStatus =
+  | 'LLM_SUCCESS'
+  | 'FALLBACK_SUCCESS'
+  | 'REJECTED'
+  | 'TRUNCATED'
+  | 'PROVIDER_UNAVAILABLE';
+
 export interface ScriptValidationResult {
   passed: boolean;
   contentAcceptable: boolean;
+  rejected?: boolean;
+  truncated?: boolean;
   warnings: string[];
   retries: number;
   targetWordRange: [number, number];
@@ -70,12 +79,22 @@ export interface NarrationGenerationOutput {
   title: string;
   script: string;
   scenes: NarrationSceneItem[];
+  language: 'en' | 'bn' | 'en-bn';
+  targetDurationSec: number;
+  targetWordRange: [number, number];
   estimatedDurationSec: number;
   wordCount: number;
   isLlmGenerated: boolean;
+  fallbackUsed: boolean;
+  generationStatus: GenerationStatus;
   llmProvider: 'OLLAMA_LOCAL' | 'DETERMINISTIC_FALLBACK';
   llmModel: string;
+  promptTokens?: number;
+  outputTokens?: number;
+  doneReason?: string;
+  tokenBudgetUsed?: number;
   fallbackReason?: string;
+  rejectionReason?: string;
   ragStatus: 'RETRIEVED' | 'NO_RELEVANT_CONTEXT';
   ragRelevance: 'RELEVANT' | 'LOW_RELEVANCE' | 'NO_RELEVANT_CONTEXT';
   ragSources: RagSourceRef[];
@@ -165,10 +184,57 @@ function postOllamaChatLoopback(
   });
 }
 
+/**
+ * Returns estimated speaking rate (WPM) for pre-synthesis duration estimation.
+ * Note: Bengali (128 WPM) is a PROVISIONAL estimate derived from a single 68-word
+ * Piper `bn_BD_google_medium` sample lasting 31.75 seconds (~128.5 WPM). It is not
+ * a universal Bengali speaking rate; actual FFprobe audio duration after synthesis
+ * remains authoritative.
+ */
+export function getSpeakingWpm(language: 'en' | 'bn' | 'en-bn' = 'en'): number {
+  if (language === 'en') return 135;
+  if (language === 'bn') return 128; // Provisional: 68-word Piper bn_BD_google_medium sample = 31.75s
+  return 140;
+}
+
 export function estimateNarrationDurationSec(script: string, wpm = 140): number {
   const words = (script || '').trim().split(/\s+/).filter(Boolean).length;
   if (words === 0) return 0;
   return Math.max(3, Math.round((words / wpm) * 60));
+}
+
+export function computeOutputTokenBudget(
+  maxWords: number,
+  language: 'en' | 'bn' | 'en-bn' = 'en',
+  configuredCeiling?: number
+): number {
+  const envCeil = Number(process.env.AURAVO_OLLAMA_MAX_TOKENS);
+  const rawCeiling = configuredCeiling ?? (Number.isFinite(envCeil) && envCeil > 0 ? envCeil : language === 'en' ? 600 : 960);
+  const safeCeiling = Math.min(1200, Math.max(200, rawCeiling)); // 8 GB Office Mac safety cap
+  if (language === 'bn') {
+    // Bengali Unicode takes ~3.5-5.5 BPE tokens/word in qwen2.5
+    return Math.min(safeCeiling, Math.max(360, Math.round(maxWords * 5.0)));
+  }
+  if (language === 'en-bn') {
+    return Math.min(safeCeiling, Math.max(280, Math.round(maxWords * 3.5)));
+  }
+  return Math.min(safeCeiling, Math.max(180, Math.round(maxWords * 1.9)));
+}
+
+export function detectTruncatedOrIncompleteScript(script: string, doneReason?: string): boolean {
+  if (doneReason === 'length') return true;
+  const trimmed = (script || '').trim();
+  if (!trimmed) return true;
+  // Unclosed straight double quotes
+  const straightQuotes = (trimmed.match(/"/g) || []).length;
+  if (straightQuotes % 2 === 1) return true;
+  // Unclosed smart quotes
+  const openSmart = (trimmed.match(/“/g) || []).length;
+  const closeSmart = (trimmed.match(/”/g) || []).length;
+  if (openSmart > closeSmart) return true;
+  // Missing terminal punctuation on final non-empty line
+  if (!/[.!?।…"'”’)\]]$/.test(trimmed)) return true;
+  return false;
 }
 
 export function splitScriptIntoScenes(script: string, targetDurationSec: number): NarrationSceneItem[] {
@@ -214,6 +280,7 @@ export function validateGeneratedScript(
     language: 'en' | 'bn' | 'en-bn';
     topic: string;
     action: NarrationScriptAction;
+    doneReason?: string;
   }
 ): Omit<ScriptValidationResult, 'retries' | 'ragRelevance'> {
   const targetWordRange = getTargetWordRange(opts.targetDurationSec, opts.language);
@@ -222,10 +289,21 @@ export function validateGeneratedScript(
   const trimmed = (script || '').trim();
   const words = trimmed.split(/\s+/).filter(Boolean);
   const wordCount = words.length;
-  const estDurationSec = estimateNarrationDurationSec(trimmed, opts.language === 'en' ? 135 : 118);
+  const estDurationSec = estimateNarrationDurationSec(trimmed, getSpeakingWpm(opts.language));
 
   if (!trimmed || wordCount < 12) {
     contentWarnings.push('Generated script is empty or too short.');
+  }
+
+  const unclosedQuote =
+    ((trimmed.match(/"/g) || []).length % 2 === 1) ||
+    ((trimmed.match(/“/g) || []).length > (trimmed.match(/”/g) || []).length);
+  const missingTerminalPunct = !/[.!?।…"'”’)\]]$/.test(trimmed);
+  const truncated =
+    wordCount > 0 &&
+    (opts.doneReason === 'length' || unclosedQuote || (opts.language === 'bn' && missingTerminalPunct));
+  if (truncated) {
+    contentWarnings.push('Script appears truncated (incomplete final sentence, unclosed quote, or token limit reached).');
   }
 
   const topicLower = (opts.topic || '').toLowerCase();
@@ -245,8 +323,26 @@ export function validateGeneratedScript(
     }
   }
 
-  if (opts.language === 'bn' && !/[\u0980-\u09FF]/.test(trimmed)) {
-    languageWarnings.push('Requested Bengali script but output does not contain Bengali text.');
+  let severeLanguageFailure = false;
+  if (opts.language === 'bn') {
+    if (!/[\u0980-\u09FF]/.test(trimmed)) {
+      languageWarnings.push('Requested Bengali script but output does not contain Bengali text.');
+      severeLanguageFailure = true;
+    } else {
+      // Assamese-specific characters (ৰ U+09F0, ৱ U+09F1) are recorded as a diagnostic warning
+      // rather than hard rejection so legitimate Bengali names, quotes, or mixed content are preserved.
+      if (/[ৰৱ]/.test(trimmed)) {
+        languageWarnings.push('Diagnostic warning: output contains Assamese-specific character(s) (ৰ/ৱ); review to confirm standard Bengali.');
+      }
+      // Detect substantial English leakage in Bengali-only mode
+      const latinTokens = trimmed.match(/[a-zA-Z]{2,}/g) || [];
+      if (latinTokens.length >= 4 && latinTokens.length / Math.max(1, wordCount) > 0.12) {
+        languageWarnings.push(`Substantial English leakage detected (${latinTokens.length} English words in Bengali-only script).`);
+        if (latinTokens.length >= 10 || latinTokens.length / Math.max(1, wordCount) > 0.25) {
+          severeLanguageFailure = true;
+        }
+      }
+    }
   }
 
   // Detect repeated paragraphs or consecutive duplicate sentences
@@ -290,11 +386,14 @@ export function validateGeneratedScript(
 
   const durationPassed = durationStatus === 'WITHIN_TARGET';
   const contentAcceptable = contentWarnings.length === 0 && languageWarnings.length === 0;
+  const rejected = !trimmed || wordCount < 12 || truncated || severeLanguageFailure;
   const warnings = [...contentWarnings, ...languageWarnings, ...(durationWarning ? [durationWarning] : [])];
 
   return {
     passed: contentAcceptable && durationPassed,
     contentAcceptable,
+    rejected,
+    truncated,
     warnings,
     targetWordRange,
     contentFormatting: { passed: contentWarnings.length === 0, warnings: contentWarnings },
@@ -426,14 +525,8 @@ export class NarrationService {
       }
     }
 
-    // 5. Previously approved narration projects owned by this tenant matching topic keywords
-    const stopWords = new Set(['about', 'with', 'from', 'that', 'this', 'your', 'create', 'narration', 'motivational', 'story', 'script']);
-    const keywords = primaryQuery
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter((w) => w.length > 3 && !stopWords.has(w))
-      .slice(0, 5);
+    // 5. Previously approved narration projects owned by this tenant matching topic keywords (Unicode-aware)
+    const keywords = tokenizeUnicodeQuery(primaryQuery).slice(0, 6);
     if (keywords.length > 0) {
       const pastProjects = this.db
         .prepare(
@@ -443,8 +536,8 @@ export class NarrationService {
         )
         .all(input.ownerId) as any[];
       for (const proj of pastProjects) {
-        const hay = `${proj.title} ${proj.topic}`.toLowerCase();
-        const matches = keywords.filter((kw) => new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(hay));
+        const hayTokens = new Set(tokenizeUnicodeQuery(`${proj.title} ${proj.topic}`));
+        const matches = keywords.filter((kw) => hayTokens.has(kw));
         const src: RagSourceRef = {
           sourceType: 'NARRATION_PROJECT',
           sourceId: String(proj.id),
@@ -497,11 +590,23 @@ export class NarrationService {
     const language = input.language || 'en';
     const [minWords, maxWords] = getTargetWordRange(targetDurationSec, language);
     const targetWords = Math.round((minWords + maxWords) / 2);
+    const isTransform = input.action !== 'generate';
+    if (isTransform) {
+      const src = (input.selectedSection || input.sourceText || '').trim();
+      const srcWords = src.split(/\s+/).filter(Boolean).length;
+      if (!src || srcWords < 6) {
+        throw new Error('Cannot transform an empty or too-short script. Generate or write a complete script first.');
+      }
+      if (language === 'bn' && !/[\u0980-\u09FF]/.test(src)) {
+        throw new Error('Cannot transform script in Bengali mode because the current text contains no Bengali script.');
+      }
+    }
+
     const rag = this.retrieveContext(input);
 
     const langLabel =
       language === 'bn'
-        ? 'Bengali (বাংলা script only)'
+        ? 'Standard Bengali (বাংলা ভাষায়, শুধুমাত্র বাংলা লিপিতে — never Assamese ৰ/ৱ or English leakage)'
         : language === 'en-bn'
         ? 'Bilingual English + natural Bengali phrases'
         : 'Natural spoken English';
@@ -509,17 +614,17 @@ export class NarrationService {
     const actionInstruction = (() => {
       switch (input.action) {
         case 'transform':
-          return `Transform the supplied text into a cohesive spoken narration script (${minWords}-${maxWords} words):\n"""\n${input.sourceText || ''}\n"""`;
+          return `Transform the supplied text into a cohesive spoken narration script in ${langLabel} (${minWords}-${maxWords} words):\n"""\n${input.sourceText || ''}\n"""`;
         case 'rewrite_section':
-          return `Rewrite this selected section to fit the tone and pacing while keeping the rest coherent:\nSelected section:\n"""\n${input.selectedSection || input.sourceText || ''}\n"""`;
+          return `Rewrite this selected section in ${langLabel} to fit the tone and pacing while keeping the rest coherent:\nSelected section:\n"""\n${input.selectedSection || input.sourceText || ''}\n"""`;
         case 'shorten':
-          return `Shorten the following script to fit ~${targetDurationSec} seconds (${minWords}-${maxWords} words) while preserving the core message and hook:\n"""\n${input.sourceText || ''}\n"""`;
+          return `Shorten the following script in ${langLabel} to fit ~${targetDurationSec} seconds (${minWords}-${maxWords} words) while preserving the core message and hook:\n"""\n${input.sourceText || ''}\n"""`;
         case 'expand':
-          return `Expand the following script with richer storytelling, vivid imagery, and pacing to reach ~${targetDurationSec} seconds (${minWords}-${maxWords} words):\n"""\n${input.sourceText || ''}\n"""`;
+          return `Expand the following script in ${langLabel} with richer storytelling, vivid imagery, and pacing without repeating sentences to reach ~${targetDurationSec} seconds (${minWords}-${maxWords} words):\n"""\n${input.sourceText || ''}\n"""`;
         case 'change_tone':
-          return `Rewrite the following script in a "${input.tone || 'emotional storytelling'}" tone:\n"""\n${input.sourceText || ''}\n"""`;
+          return `Rewrite the following script in ${langLabel} using a "${input.tone || 'emotional storytelling'}" tone (~${targetDurationSec} seconds, ${minWords}-${maxWords} words) while preserving the original language and topic:\n"""\n${input.sourceText || ''}\n"""`;
         default:
-          return `Write a spoken narration script for the following request:\n"${input.topic}"${input.callToAction ? `\nClosing CTA: "${input.callToAction}"` : ''}`;
+          return `Write a spoken narration script in ${langLabel} for the following request:\n"${input.topic}"${input.callToAction ? `\nClosing CTA: "${input.callToAction}"` : ''}`;
       }
     })();
 
@@ -541,7 +646,9 @@ export class NarrationService {
         `- Write continuous spoken prose (2 to 4 natural paragraphs) totaling ${minWords}-${maxWords} words. Not an outline, bullet list, or section plan.`,
         '- Use a natural spoken opening, smooth conversational transitions, and a memorable non-clichéd closing.',
         '- Do not repeat sentences, ideas, or paragraphs.',
-        '- Follow the requested target language.',
+        language === 'bn'
+          ? '- Write ONLY in natural, fluent, idiomatic standard Bengali (বাংলা ভাষায়, শুধুমাত্র বাংলা লিপিতে). Do NOT use Assamese characters (ৰ/ৱ), Hindi, or English words. Complete every sentence cleanly with proper Bengali punctuation (।, ?, !).'
+          : '- Follow the requested target language.',
         '- Do NOT expose internal retrieval labels, source IDs, metadata, or explanations about how the script was generated.',
         '- Do NOT use markdown (`**`, `#`, `---`), section headings (`[Introduction]`, `[Conclusion]`), speaker labels (`Narrator:`, `Meera:`), quotation marks around paragraphs, or `[Pause]` / `[Fade out]` tags.',
         '- Prefix ONLY the very first line with "TITLE: <concise title>", followed by a blank line, then plain spoken prose paragraphs.',
@@ -609,66 +716,99 @@ export class NarrationService {
       }
 
       const caller = this.options?.ollamaCaller ?? postOllamaChatLoopback;
+      const baseBudget = computeOutputTokenBudget(maxWords, language);
+      let lastTokenBudget = baseBudget;
+
       const callOllama = async (messages: Array<{ role: string; content: string }>, tokenBudget?: number) => {
+        const effectiveBudget = tokenBudget ?? baseBudget;
+        lastTokenBudget = effectiveBudget;
         const resp = await caller(
           {
             model: this.modelName,
             stream: false,
             options: {
               temperature: 0.55,
-              num_predict: tokenBudget ?? Math.min(550, Math.max(160, Math.round(maxWords * 1.8))),
+              num_predict: effectiveBudget,
             },
             messages,
           },
           60_000
         );
         if (resp.status >= 200 && resp.status < 300 && resp.body?.message?.content) {
-          return String(resp.body.message.content).trim();
+          return {
+            content: String(resp.body.message.content).trim(),
+            promptTokens: typeof resp.body.prompt_eval_count === 'number' ? resp.body.prompt_eval_count : undefined,
+            outputTokens: typeof resp.body.eval_count === 'number' ? resp.body.eval_count : undefined,
+            doneReason: typeof resp.body.done_reason === 'string' ? resp.body.done_reason : undefined,
+          };
         }
         throw new Error(`Ollama returned status ${resp.status}`);
       };
 
-      const firstRaw = await callOllama([
+      const firstCall = await callOllama([
         { role: 'system', content: systemPrompt },
         { role: 'user', content: actionInstruction },
       ]);
+      const firstRaw = firstCall.content;
       let best = parseRawResponse(firstRaw);
+      let activeMeta = {
+        promptTokens: firstCall.promptTokens,
+        outputTokens: firstCall.outputTokens,
+        doneReason: firstCall.doneReason,
+      };
       let validation = validateGeneratedScript(best.script, {
         targetDurationSec,
         language,
         topic: input.topic,
         action: input.action,
+        doneReason: activeMeta.doneReason,
       });
       let retries = 0;
 
-      // Bounded single corrective regeneration when materially outside target range or formatting/quality fails
-      if (!validation.passed) {
+      // Bounded single corrective regeneration when materially outside target range, truncated, or formatting/language fails
+      if (!validation.passed || validation.truncated) {
         retries = 1;
         const wordCountNow = best.script.trim().split(/\s+/).filter(Boolean).length;
+        const retryBudget = validation.truncated
+          ? Math.min(1200, Math.round(baseBudget * 1.25))
+          : baseBudget;
         const correctivePrompt = [
           `Your previous draft (${wordCountNow} words) had these issues:\n- ${validation.warnings.join('\n- ')}`,
           `Rewrite the narration script cleanly for "${input.topic}" in ${langLabel}.`,
           `STRICT LENGTH TARGET: ${minWords}-${maxWords} words (~${targetDurationSec}s).`,
-          'Write plain spoken prose paragraphs ONLY — no section headings, no speaker labels, no markdown, no bullet lists, and no repeated lines. Output "TITLE: <concise title>" on line 1, then a blank line, then the narration.',
+          'Write plain spoken prose paragraphs ONLY — no section headings, no speaker labels, no markdown, no bullet lists, and no repeated lines. End every sentence cleanly. Output "TITLE: <concise title>" on line 1, then a blank line, then the narration.',
         ].join('\n\n');
 
         try {
-          const retryRaw = await callOllama([
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: actionInstruction },
-            { role: 'assistant', content: firstRaw },
-            { role: 'user', content: correctivePrompt },
-          ]);
-          const retried = parseRawResponse(retryRaw);
+          const retryCall = await callOllama(
+            [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: actionInstruction },
+              { role: 'assistant', content: firstRaw },
+              { role: 'user', content: correctivePrompt },
+            ],
+            retryBudget
+          );
+          const retried = parseRawResponse(retryCall.content);
           const retryValidation = validateGeneratedScript(retried.script, {
             targetDurationSec,
             language,
             topic: input.topic,
             action: input.action,
+            doneReason: retryCall.doneReason,
           });
-          if (retryValidation.passed || retryValidation.warnings.length <= validation.warnings.length) {
+          if (
+            retryValidation.passed ||
+            (!retryValidation.rejected && validation.rejected) ||
+            retryValidation.warnings.length <= validation.warnings.length
+          ) {
             best = retried;
             validation = retryValidation;
+            activeMeta = {
+              promptTokens: retryCall.promptTokens,
+              outputTokens: retryCall.outputTokens,
+              doneReason: retryCall.doneReason,
+            };
           }
         } catch {
           // Keep first draft with its validation warnings rather than failing or falling back silently
@@ -676,16 +816,33 @@ export class NarrationService {
       }
 
       const scenes = splitScriptIntoScenes(best.script, targetDurationSec);
-      const estDur = estimateNarrationDurationSec(best.script, language === 'en' ? 135 : 118);
+      const estDur = estimateNarrationDurationSec(best.script, getSpeakingWpm(language));
+      const wordCountFinal = best.script.split(/\s+/).filter(Boolean).length;
+      const generationStatus: GenerationStatus = validation.truncated
+        ? 'TRUNCATED'
+        : validation.rejected
+          ? 'REJECTED'
+          : 'LLM_SUCCESS';
+
       return {
         title: best.title,
         script: best.script,
         scenes,
+        language,
+        targetDurationSec,
+        targetWordRange: [minWords, maxWords],
         estimatedDurationSec: estDur,
-        wordCount: best.script.split(/\s+/).filter(Boolean).length,
+        wordCount: wordCountFinal,
         isLlmGenerated: true,
+        fallbackUsed: false,
+        generationStatus,
         llmProvider: 'OLLAMA_LOCAL',
         llmModel: this.modelName,
+        promptTokens: activeMeta.promptTokens,
+        outputTokens: activeMeta.outputTokens,
+        doneReason: activeMeta.doneReason,
+        tokenBudgetUsed: lastTokenBudget,
+        rejectionReason: validation.rejected ? validation.warnings[0] : undefined,
         ragStatus: rag.ragStatus,
         ragRelevance: rag.ragRelevance,
         ragSources: rag.sources,
@@ -702,6 +859,10 @@ export class NarrationService {
         elapsedMs: Date.now() - startedAt,
       };
     } catch (err: any) {
+      if (isTransform) {
+        // Never overwrite user's existing script on failed transformation
+        throw err;
+      }
       // Explicit deterministic fallback (never misrepresented as LLM output)
       const fallbackScript = this.buildDeterministicFallback(input, targetDurationSec);
       const scenes = splitScriptIntoScenes(fallbackScript, targetDurationSec);
@@ -715,9 +876,14 @@ export class NarrationService {
         title: `${input.topic.slice(0, 60)} (Fallback Draft)`,
         script: fallbackScript,
         scenes,
-        estimatedDurationSec: estimateNarrationDurationSec(fallbackScript, language === 'en' ? 135 : 118),
+        language,
+        targetDurationSec,
+        targetWordRange: [minWords, maxWords],
+        estimatedDurationSec: estimateNarrationDurationSec(fallbackScript, getSpeakingWpm(language)),
         wordCount: fallbackScript.split(/\s+/).filter(Boolean).length,
         isLlmGenerated: false,
+        fallbackUsed: true,
+        generationStatus: 'FALLBACK_SUCCESS',
         llmProvider: 'DETERMINISTIC_FALLBACK',
         llmModel: 'NONE',
         fallbackReason: err?.message || 'Local Ollama LLM unavailable',
@@ -800,7 +966,46 @@ export class NarrationService {
     };
   }
 
+  private reconcileMetadataWithScript(
+    existingMeta: Record<string, any>,
+    script: string | null | undefined,
+    opts: { language: 'en' | 'bn' | 'en-bn'; targetDurationSec: number; topic: string }
+  ): Record<string, any> {
+    const trimmed = (script || '').trim();
+    if (!trimmed) return existingMeta || {};
+    const val = validateGeneratedScript(trimmed, {
+      targetDurationSec: opts.targetDurationSec,
+      language: opts.language,
+      topic: opts.topic,
+      action: 'generate',
+      doneReason: existingMeta?.doneReason,
+    });
+    const prevRetries = existingMeta?.validation?.retries ?? 0;
+    const prevRag = existingMeta?.validation?.ragRelevance;
+    return {
+      ...(existingMeta || {}),
+      language: opts.language,
+      targetDurationSec: opts.targetDurationSec,
+      targetWordRange: val.targetWordRange,
+      wordCount: val.duration.actualWordCount,
+      estimatedDurationSec: val.duration.estimatedDurationSec,
+      validation: {
+        ...val,
+        retries: prevRetries,
+        ...(prevRag ? { ragRelevance: prevRag } : {}),
+      },
+    };
+  }
+
   createProject(ownerId: number, data: Partial<NarrationProjectRecord> & { title: string; topic: string }): NarrationProjectRecord {
+    const lang = (data.language || 'en') as 'en' | 'bn' | 'en-bn';
+    const targetDur = data.targetDurationSec ?? 60;
+    const finalScript = data.approvedScript ?? data.generatedScript ?? null;
+    const reconciledMeta = this.reconcileMetadataWithScript(data.llmMetadata || {}, finalScript, {
+      language: lang,
+      targetDurationSec: targetDur,
+      topic: data.topic,
+    });
     const res = this.db
       .prepare(
         `INSERT INTO narration_projects (
@@ -819,8 +1024,8 @@ export class NarrationService {
         data.topic.slice(0, 2000),
         data.sourceText ?? null,
         data.referenceText ?? null,
-        data.language || 'en',
-        data.targetDurationSec ?? 60,
+        lang,
+        targetDur,
         data.format || 'narration',
         data.audience ?? null,
         data.tone ?? null,
@@ -831,7 +1036,7 @@ export class NarrationService {
         JSON.stringify(data.scenes || []),
         data.llmProvider ?? null,
         data.llmModel ?? null,
-        JSON.stringify(data.llmMetadata || {}),
+        JSON.stringify(reconciledMeta),
         JSON.stringify(data.ragSources || []),
         data.ttsEngine ?? null,
         data.ttsVoice ?? null,
@@ -892,6 +1097,35 @@ export class NarrationService {
     const existing = this.getProject(id, ownerId);
     if (!existing) return undefined;
 
+    const nextLang = (patch.language ?? existing.language) as 'en' | 'bn' | 'en-bn';
+    const nextDur = patch.targetDurationSec ?? existing.targetDurationSec;
+    const nextTopic = patch.topic ?? existing.topic;
+    const nextGenerated = patch.generatedScript !== undefined ? patch.generatedScript : existing.generatedScript;
+    const nextApproved = patch.approvedScript !== undefined ? patch.approvedScript : existing.approvedScript;
+    const finalScript = nextApproved ?? nextGenerated;
+
+    const scriptManuallyEdited =
+      (patch.generatedScript !== undefined && patch.generatedScript !== existing.generatedScript) ||
+      (patch.approvedScript !== undefined && patch.approvedScript !== existing.approvedScript);
+
+    const baseMeta = { ...(patch.llmMetadata ?? existing.llmMetadata) };
+    if (scriptManuallyEdited && !patch.llmMetadata) {
+      delete baseMeta.doneReason;
+      delete baseMeta.audioDurationComparison;
+      baseMeta.editedSinceGeneration = true;
+      if (baseMeta.generationStatus === 'TRUNCATED') {
+        baseMeta.generationStatus = baseMeta.isLlmGenerated ? 'LLM_SUCCESS' : baseMeta.generationStatus;
+      }
+    } else if (patch.llmMetadata && patch.llmMetadata.editedSinceGeneration === undefined) {
+      baseMeta.editedSinceGeneration = false;
+    }
+
+    const reconciledMeta = this.reconcileMetadataWithScript(
+      baseMeta,
+      finalScript,
+      { language: nextLang, targetDurationSec: nextDur, topic: nextTopic }
+    );
+
     this.db
       .prepare(
         `UPDATE narration_projects SET
@@ -906,22 +1140,22 @@ export class NarrationService {
       )
       .run(
         patch.title ?? existing.title,
-        patch.topic ?? existing.topic,
+        nextTopic,
         patch.sourceText !== undefined ? patch.sourceText : existing.sourceText,
         patch.referenceText !== undefined ? patch.referenceText : existing.referenceText,
-        patch.language ?? existing.language,
-        patch.targetDurationSec ?? existing.targetDurationSec,
+        nextLang,
+        nextDur,
         patch.format ?? existing.format,
         patch.audience !== undefined ? patch.audience : existing.audience,
         patch.tone !== undefined ? patch.tone : existing.tone,
         patch.callToAction !== undefined ? patch.callToAction : existing.callToAction,
-        patch.generatedScript !== undefined ? patch.generatedScript : existing.generatedScript,
-        patch.approvedScript !== undefined ? patch.approvedScript : existing.approvedScript,
+        nextGenerated,
+        nextApproved,
         patch.isApproved !== undefined ? (patch.isApproved ? 1 : 0) : existing.isApproved ? 1 : 0,
         JSON.stringify(patch.scenes ?? existing.scenes),
         patch.llmProvider !== undefined ? patch.llmProvider : existing.llmProvider,
         patch.llmModel !== undefined ? patch.llmModel : existing.llmModel,
-        JSON.stringify(patch.llmMetadata ?? existing.llmMetadata),
+        JSON.stringify(reconciledMeta),
         JSON.stringify(patch.ragSources ?? existing.ragSources),
         patch.ttsEngine !== undefined ? patch.ttsEngine : existing.ttsEngine,
         patch.ttsVoice !== undefined ? patch.ttsVoice : existing.ttsVoice,

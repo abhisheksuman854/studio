@@ -127,6 +127,37 @@ export const SEED_RAG_KNOWLEDGE: (Omit<RAGKnowledgeItem, 'id' | 'isSystemDefault
   },
 ];
 
+const ENGLISH_RAG_STOPWORDS = new Set([
+  'the', 'and', 'with', 'for', 'that', 'this', 'from', 'into', 'about', 'your', 'they', 'them', 'their',
+  'what', 'when', 'where', 'which', 'while', 'make', 'makes', 'made', 'create', 'write', 'tell', 'give',
+  'keep', 'start', 'stop', 'use', 'using', 'used', 'like', 'real', 'very', 'more', 'most', 'some', 'many',
+  'each', 'every', 'other', 'such', 'only', 'also', 'than', 'then', 'will', 'would', 'could', 'should',
+  'have', 'has', 'had', 'been', 'being', 'were', 'are', 'was', 'how', 'why', 'who', 'but', 'not', 'you',
+  'our', 'out', 'can', 'all', 'one', 'two', 'scene', 'dance', 'dancer', 'narration', 'script', 'second',
+  'seconds', 'minute', 'minutes', 'spoken', 'english', 'natural', 'human', 'speaker', 'audience',
+]);
+
+const BENGALI_RAG_STOPWORDS = new Set([
+  'এবং', 'একটি', 'এই', 'সেই', 'তার', 'তোমার', 'আপনার', 'আমাদের', 'থেকে', 'জন্য', 'সঙ্গে', 'হয়', 'করে', 'করা', 'নিয়ে',
+]);
+
+export function tokenizeUnicodeQuery(query: string): string[] {
+  return Array.from(
+    new Set(
+      (query || '')
+        .normalize('NFC')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
+        .split(/\s+/)
+        .filter((t) => {
+          if (ENGLISH_RAG_STOPWORDS.has(t) || BENGALI_RAG_STOPWORDS.has(t)) return false;
+          if (/^[a-z0-9]+$/.test(t)) return t.length > 2;
+          return t.replace(/[\p{M}]/gu, '').length >= 2;
+        })
+    )
+  );
+}
+
 export class RAGEngine {
   private db: DB;
 
@@ -180,25 +211,7 @@ export class RAGEngine {
     const minScore = options?.minScore ?? 1.0;
     const userId = options?.userId;
 
-    // Tokenize query (filter common English instruction/function words to prevent false substring hits)
-    const stopwords = new Set([
-      'the', 'and', 'with', 'for', 'that', 'this', 'from', 'into', 'about', 'your', 'they', 'them', 'their',
-      'what', 'when', 'where', 'which', 'while', 'make', 'makes', 'made', 'create', 'write', 'tell', 'give',
-      'keep', 'start', 'stop', 'use', 'using', 'used', 'like', 'real', 'very', 'more', 'most', 'some', 'many',
-      'each', 'every', 'other', 'such', 'only', 'also', 'than', 'then', 'will', 'would', 'could', 'should',
-      'have', 'has', 'had', 'been', 'being', 'were', 'are', 'was', 'how', 'why', 'who', 'but', 'not', 'you',
-      'our', 'out', 'can', 'all', 'one', 'two', 'scene', 'dance', 'dancer', 'narration', 'script', 'second',
-      'seconds', 'minute', 'minutes', 'spoken', 'english', 'natural', 'human', 'speaker', 'audience',
-    ]);
-    const queryTokens = Array.from(
-      new Set(
-        query
-          .toLowerCase()
-          .replace(/[^a-z0-9\s]/g, ' ')
-          .split(/\s+/)
-          .filter((t) => t.length > 2 && !stopwords.has(t))
-      )
-    );
+    const queryTokens = tokenizeUnicodeQuery(query);
 
     // Base query enforces tenant boundary and quarantine status at the SQL layer
     let sql = 'SELECT * FROM rag_knowledge WHERE ';
@@ -239,28 +252,28 @@ export class RAGEngine {
     const scored: RAGSearchResult[] = [];
 
     for (const row of rows) {
-      const tags: string[] = JSON.parse(row.tags || '[]');
+      const tags: string[] = (JSON.parse(row.tags || '[]') as string[]).map((t) => String(t).normalize('NFC'));
       const metadataObj: Record<string, any> = JSON.parse(row.metadata || '{}');
-      const titleLower = String(row.title || '').toLowerCase();
-      const contentLower = String(row.content || '').toLowerCase();
-      const metaLower = Object.values(metadataObj).map((v) => String(v ?? '')).join(' ').toLowerCase();
+      const titleTokens = new Set(tokenizeUnicodeQuery(String(row.title || '')));
+      const contentTokens = new Set(tokenizeUnicodeQuery(String(row.content || '')));
+      const metaTokens = new Set(
+        tokenizeUnicodeQuery(Object.values(metadataObj).map((v) => String(v ?? '')).join(' '))
+      );
 
       let score = 0;
       const matchedTokens: string[] = [];
 
       for (const token of queryTokens) {
-        const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const wordRe = new RegExp(`\\b${escaped}\\b`, 'i');
         const tagHit = tags.some((tag) => {
-          const tLower = tag.toLowerCase();
-          return tLower === token || tLower.split(/\s+/).some((w) => w === token);
+          const tLower = tag.normalize('NFC').toLowerCase();
+          return tLower === token || tokenizeUnicodeQuery(tLower).includes(token);
         });
-        const titleHit = wordRe.test(titleLower);
+        const titleHit = titleTokens.has(token);
         if (tagHit || titleHit) {
           if (tagHit) score += 3.0;
           if (titleHit) score += 2.0;
           if (!matchedTokens.includes(token)) matchedTokens.push(token);
-        } else if (wordRe.test(contentLower) || wordRe.test(metaLower)) {
+        } else if (contentTokens.has(token) || metaTokens.has(token)) {
           score += 1.0;
           if (!matchedTokens.includes(token)) matchedTokens.push(token);
         }
