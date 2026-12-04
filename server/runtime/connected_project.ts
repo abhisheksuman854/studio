@@ -73,6 +73,8 @@ export const ConnectedVideoPlanSchema = z.object({
 export const ConnectedWorkflowMetadataSchema = z.object({
   portableProjectId: z.string().min(8).max(80).optional(),
   lastImportedSourceRevision: z.number().int().min(1).nullable().optional(),
+  lastImportedBaseLocalRevision: z.number().int().min(1).nullable().optional(),
+  lastImportedSourcePackageId: z.string().max(80).nullable().optional(),
   revision: z.number().int().min(1).default(1),
   storyBrief: z.string().max(8000).default(''),
   language: z.enum(['en', 'bn', 'en-bn']).default('en'),
