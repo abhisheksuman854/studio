@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import type { ResourceCoordinator } from '../coordinator/coordinator.js';
 import type { Reservation } from '../coordinator/types.js';
 import type { SupportedAudioMode } from './types.js';
+import { formatSubtitleTextForDirection } from './language_registry.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -53,7 +54,7 @@ export const APPROVED_PIPER_VOICES: Record<string, ApprovedPiperVoice> = {
 };
 
 export function getAvailableVoicesForLanguage(
-  language: 'en' | 'bn' | 'en-bn',
+  language: string,
   installedVoiceIds?: string[],
   presentation?: 'any' | NarratorPresentation
 ): {
@@ -104,7 +105,7 @@ export function getAvailableVoicesForLanguage(
 
 export function validateVoiceSelectionForLanguage(
   voiceId: string,
-  language: 'en' | 'bn' | 'en-bn',
+  language: string,
   installedVoiceIds?: string[]
 ): { ok: true; voice: ApprovedPiperVoice } | { ok: false; error: string } {
   const voice = APPROVED_PIPER_VOICES[voiceId];
@@ -135,7 +136,7 @@ export interface NarrationAudioOptions {
   ownerId: number;
   projectId: number;
   text: string;
-  language?: 'en' | 'bn' | 'en-bn';
+  language?: string;
   voiceId?: string;
   speed?: number;
   pauseMs?: number;
@@ -189,7 +190,7 @@ export function segmentNarrationText(text: string): string[] {
   return segments;
 }
 
-export function formatSrtFromSegments(segments: NarrationSegmentTiming[]): string {
+export function formatSrtFromSegments(segments: NarrationSegmentTiming[], languageCode = 'en'): string {
   const fmt = (sec: number) => {
     const clamped = Math.max(0, sec);
     const hrs = Math.floor(clamped / 3600);
@@ -201,7 +202,7 @@ export function formatSrtFromSegments(segments: NarrationSegmentTiming[]): strin
   };
 
   return segments
-    .map((seg, i) => `${i + 1}\n${fmt(seg.startSec)} --> ${fmt(seg.endSec)}\n${seg.text.trim()}\n`)
+    .map((seg, i) => `${i + 1}\n${fmt(seg.startSec)} --> ${fmt(seg.endSec)}\n${formatSubtitleTextForDirection(seg.text.trim(), languageCode)}\n`)
     .join('\n');
 }
 
@@ -507,7 +508,7 @@ export async function synthesizeNarrationAudio(opts: NarrationAudioOptions): Pro
       finalMp3Url = null;
     }
 
-    const srtContent = formatSrtFromSegments(segments);
+    const srtContent = formatSrtFromSegments(segments, opts.language || voice.language);
     fs.writeFileSync(srtPath, srtContent, 'utf8');
 
     const totalDuration = await probeAudioDuration(wavPath);

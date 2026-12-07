@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
+import { ALL_LANGUAGE_CODES } from '../providers/language_registry.js';
 
 export type StageState =
   | 'NOT_STARTED'
@@ -77,7 +78,7 @@ export const ConnectedWorkflowMetadataSchema = z.object({
   lastImportedSourcePackageId: z.string().max(80).nullable().optional(),
   revision: z.number().int().min(1).default(1),
   storyBrief: z.string().max(8000).default(''),
-  language: z.enum(['en', 'bn', 'en-bn']).default('en'),
+  language: z.enum(ALL_LANGUAGE_CODES).default('en'),
   audience: z.string().max(200).default('general creators'),
   format: z.string().max(64).default('narration'),
   tone: z.string().max(200).default('emotional storytelling'),

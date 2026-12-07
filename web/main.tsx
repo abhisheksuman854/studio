@@ -21,6 +21,7 @@ import { CharactersStudio } from './character_studio';
 import { AdaptiveStudio } from './adaptive_studio';
 import { ConnectedWorkspace } from './connected_workspace';
 import { NarrationStudio } from './narration_studio';
+import { LearningExplorer } from './learning_explorer';
 import { VideoStudio } from './video_studio';
 import { AdminConsole } from './admin_console';
 
@@ -4465,6 +4466,7 @@ function App() {
     { id: 'Projects', label: '📁 Projects' },
     { id: 'Characters', label: '🎭 Characters' },
     { id: 'Narration Studio', label: '🎙️ Narration Studio' },
+    { id: 'Learning Evidence', label: '🧭 Learning Evidence' },
     { id: 'Motion Studio', label: '🎬 Motion Studio' },
     { id: 'Video Studio', label: '📹 Video Studio' },
     { id: 'Asset Library', label: '🗄️ Asset Library' },
@@ -4694,6 +4696,7 @@ function App() {
                 }}
               />
             )}
+            {tab === 'Learning Evidence' && <LearningExplorer />}
             {tab === 'Motion Studio' && (
               <MotionStudio
                 brands={brands}

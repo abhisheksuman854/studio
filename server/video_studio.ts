@@ -25,17 +25,161 @@ import {
   LIVING_GAZE_PRESETS,
   LIVING_HEAD_PRESETS,
 } from './providers/living_character.js';
+import {
+  FailClosedPhotorealisticFaceProvider,
+  PhotorealisticProviderUnavailableError,
+  buildDefaultTenSecondPerformanceSpec,
+  normalizeFrameControls,
+  validatePerformanceTimeline,
+  type IPhotorealisticFaceAnimatorProvider,
+} from './providers/photorealistic_face_animator.js';
 
-export function createVideoStudioRouter(db: DB, coordinator?: any) {
+export function createVideoStudioRouter(
+  db: DB,
+  coordinator?: any,
+  photorealisticProvider: IPhotorealisticFaceAnimatorProvider = new FailClosedPhotorealisticFaceProvider(),
+) {
   const router = Router();
   const videoStudio = new VideoStudioProvider(db, coordinator);
   const kineticProvider = new KineticPortraitureProvider(db, coordinator);
   const livingProvider = new LivingCharacterProvider(db, coordinator);
 
-  // Living Character Endpoints (Sprint 6.0 & 6.1)
+  // Photorealistic Eye Gaze & Facial Performance Endpoints (Character Animation Foundation, Phase 1)
+  router.get('/photorealistic-face/status', (_req: Request, res: Response) => {
+    const providerStatus = photorealisticProvider.probeAvailability();
+    const defaultPerformance = buildDefaultTenSecondPerformanceSpec(30);
+    res.json({
+      ok: true,
+      provider: providerStatus,
+      defaultPerformance,
+    });
+  });
+
+  router.post('/photorealistic-face/preview', async (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        characterId: z.number().int(),
+        eyeGaze: z.object({
+          horizontal: z.number().min(-1).max(1).default(0),
+          vertical: z.number().min(-1).max(1).default(0),
+        }).optional(),
+        eyelid: z.object({
+          leftUpper: z.number().min(0).max(1).default(0),
+          rightUpper: z.number().min(0).max(1).default(0),
+          leftLower: z.number().min(0).max(1).default(0),
+          rightLower: z.number().min(0).max(1).default(0),
+        }).optional(),
+        blink: z.object({
+          left: z.number().min(0).max(1).default(0),
+          right: z.number().min(0).max(1).default(0),
+          naturalCurve: z.boolean().default(true),
+        }).optional(),
+        expression: z.object({
+          preset: z.enum(['neutral', 'gentle_smile', 'happy', 'surprised', 'thinking', 'soft_warmth']).default('neutral'),
+          intensity: z.number().min(0).max(1.5).default(0),
+        }).optional(),
+        headMovement: z.object({
+          yawDeg: z.number().min(-25).max(25).default(0),
+          pitchDeg: z.number().min(-20).max(20).default(0),
+          rollDeg: z.number().min(-15).max(15).default(0),
+        }).optional(),
+      });
+
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors[0].message });
+      }
+
+      const userId = uid(req);
+      const character = db.prepare('SELECT * FROM characters WHERE id=? AND ownerId=?').get(parsed.data.characterId, userId) as any;
+      if (!character) {
+        return res.status(404).json({ error: 'Character not found or not owned by user' });
+      }
+
+      const imageDiskPath = resolveDiskPath(character.referenceImage);
+      const controls = normalizeFrameControls({
+        eyeGaze: parsed.data.eyeGaze,
+        eyelid: parsed.data.eyelid,
+        blink: parsed.data.blink,
+        expression: parsed.data.expression,
+        headMovement: parsed.data.headMovement,
+      });
+
+      const result = await photorealisticProvider.renderPreviewFrame({
+        sourceImagePath: imageDiskPath,
+        controls,
+      });
+
+      res.json({ ok: true, characterId: character.id, controls, ...result });
+    } catch (err: any) {
+      if (err instanceof PhotorealisticProviderUnavailableError) {
+        return res.status(503).json({
+          ok: false,
+          error: err.message,
+          code: 'PHOTOREALISTIC_PROVIDER_UNAVAILABLE',
+          provider: err.providerStatus,
+        });
+      }
+      res.status(500).json({ error: err.message || 'Failed to render photorealistic preview frame' });
+    }
+  });
+
+  router.post('/photorealistic-face/render-performance', async (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        characterId: z.number().int(),
+        fps: z.number().int().min(15).max(60).default(30),
+        durationSec: z.number().min(1).max(30).optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors[0].message });
+      }
+
+      const userId = uid(req);
+      const character = db.prepare('SELECT * FROM characters WHERE id=? AND ownerId=?').get(parsed.data.characterId, userId) as any;
+      if (!character) {
+        return res.status(404).json({ error: 'Character not found or not owned by user' });
+      }
+
+      const spec = buildDefaultTenSecondPerformanceSpec(parsed.data.fps);
+      if (parsed.data.durationSec !== undefined && parsed.data.durationSec !== spec.durationSec) {
+        spec.durationSec = parsed.data.durationSec;
+        spec.keyframes = spec.keyframes
+          .filter((k) => k.timeSec <= spec.durationSec)
+          .map((k) => ({ ...k }));
+      }
+      const validation = validatePerformanceTimeline(spec);
+      if (!validation.valid) {
+        return res.status(400).json({ error: validation.errors.join('; ') });
+      }
+
+      const imageDiskPath = resolveDiskPath(character.referenceImage);
+      const result = await photorealisticProvider.renderPerformance({
+        sourceImagePath: imageDiskPath,
+        spec,
+      });
+
+      res.status(201).json({ ok: true, characterId: character.id, spec, ...result });
+    } catch (err: any) {
+      if (err instanceof PhotorealisticProviderUnavailableError) {
+        return res.status(503).json({
+          ok: false,
+          error: err.message,
+          code: 'PHOTOREALISTIC_PROVIDER_UNAVAILABLE',
+          provider: err.providerStatus,
+        });
+      }
+      res.status(500).json({ error: err.message || 'Failed to render photorealistic performance' });
+    }
+  });
+
+  // Legacy Experimental 2D Living Character Endpoints (Non-Photorealistic)
   router.get('/living/presets', (_req: Request, res: Response) => {
     res.json({
       ok: true,
+      isPhotorealistic: false,
+      qualityTier: livingProvider.qualityTier,
       behaviors: LIVING_BEHAVIORS,
       expressions: LIVING_EXPRESSIONS,
       gazePresets: LIVING_GAZE_PRESETS,

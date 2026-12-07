@@ -14,12 +14,17 @@ export interface FaceAnimationOptions {
   outputVideoPath?: string;
   aiWorkerUrl?: string;
   apiKey?: string;
+  /**
+   * Must be explicitly true to allow 2D FFmpeg zoom/crop fallback.
+   * Defaults to false so photorealistic requests never silently downgrade.
+   */
+  allowLegacyFallback?: boolean;
 }
 
 export class LivePortraitFaceAnimatorProvider {
   /**
-   * Animates a character's face using LivePortrait neural worker if online,
-   * with high-definition 2.5D facial micro-motion fallback.
+   * Animates a character's face using a configured neural worker if online.
+   * Fails closed by default unless `allowLegacyFallback` is explicitly enabled.
    */
   async animateFace(options: FaceAnimationOptions): Promise<string> {
     const duration = options.durationSec || 4;
@@ -52,11 +57,22 @@ export class LivePortraitFaceAnimatorProvider {
           return animatedPath;
         }
       } catch (err: any) {
-        console.warn(`[LivePortrait] Remote worker failed (${err.message}), falling back to local facial engine...`);
+        if (!options.allowLegacyFallback) {
+          throw new Error(
+            `PHOTOREALISTIC_PROVIDER_UNAVAILABLE: Neural face worker failed (${err.message}). Legacy 2D fallback was not enabled.`,
+          );
+        }
+        console.warn(`[LivePortrait] Remote worker failed (${err.message}), using explicit legacy 2D fallback...`);
       }
     }
 
-    // Local High-Definition Facial Animation Fallback
+    if (!options.allowLegacyFallback) {
+      throw new Error(
+        'PHOTOREALISTIC_PROVIDER_UNAVAILABLE: No commercially cleared neural face animation provider is available, and silent 2D fallback is disabled.',
+      );
+    }
+
+    // Explicit legacy 2.5D FFmpeg camera-motion fallback (non-photorealistic)
     return await this.renderLocalFacialMotion(
       options.sourceImagePath,
       options.drivingAudioPath,

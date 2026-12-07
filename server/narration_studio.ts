@@ -12,6 +12,12 @@ import {
   validateVoiceSelectionForLanguage,
 } from './providers/piper_tts.js';
 import { NarrationService, validateGeneratedScript } from './providers/narration_service.js';
+import {
+  ALL_LANGUAGE_CODES,
+  buildLanguageRegistryCapabilities,
+  getLanguageEntry,
+} from './providers/language_registry.js';
+import { getLiveAdaptiveNarrationPolicy } from './providers/adaptive_narration_coordinator.js';
 
 export function createNarrationStudioRouter(
   db: DB,
@@ -27,23 +33,34 @@ export function createNarrationStudioRouter(
   const narration = providers?.narrationService ?? new NarrationService(db, ragEngine, providers?.coordinator);
   const getPiperAvailability = providers?.piperAvailabilityCheck ?? checkPiperAvailability;
 
-  router.get('/capabilities', (_req: Request, res: Response) => {
+  router.get('/capabilities', async (req: Request, res: Response) => {
     const rawPiper = getPiperAvailability();
     const piper = sanitizePiperCapabilitiesForClient(rawPiper);
     const installedVoices = Object.values(APPROVED_PIPER_VOICES).filter((v) =>
       piper.installedVoices.includes(v.id)
     );
+    const languages = buildLanguageRegistryCapabilities(piper.installedVoices);
+    const voicesByLanguage: Record<string, ReturnType<typeof getAvailableVoicesForLanguage>> = {};
+    for (const lang of languages) {
+      voicesByLanguage[lang.code] = getAvailableVoicesForLanguage(lang.code, piper.installedVoices);
+    }
+    const llmModel = process.env.AURAVO_OLLAMA_MODEL || 'qwen2.5:1.5b';
+    const requestedLang = typeof req.query?.language === 'string' && req.query.language ? req.query.language : 'en';
+    const langEntry = getLanguageEntry(requestedLang);
+    const adaptivePolicy = await getLiveAdaptiveNarrationPolicy(llmModel, {
+      coordinator: providers?.coordinator,
+      languageCode: requestedLang,
+      languageScriptStatus: langEntry?.scriptStatus,
+    });
     res.json({
       ok: true,
       piper,
       voices: installedVoices,
       installedVoices,
-      voicesByLanguage: {
-        en: getAvailableVoicesForLanguage('en', piper.installedVoices),
-        bn: getAvailableVoicesForLanguage('bn', piper.installedVoices),
-        'en-bn': getAvailableVoicesForLanguage('en-bn', piper.installedVoices),
-      },
-      llmModel: process.env.AURAVO_OLLAMA_MODEL || 'qwen2.5:1.5b',
+      languages,
+      voicesByLanguage,
+      llmModel,
+      adaptivePolicy,
     });
   });
 
@@ -70,7 +87,7 @@ export function createNarrationStudioRouter(
       characterId: z.number().int().positive().nullable().optional(),
       sourceText: z.string().max(15000).nullable().optional(),
       referenceText: z.string().max(15000).nullable().optional(),
-      language: z.enum(['en', 'bn', 'en-bn']).default('en'),
+      language: z.enum(ALL_LANGUAGE_CODES).default('en'),
       targetDurationSec: z.number().int().min(10).max(600).default(60),
       format: z.string().max(64).default('narration'),
       audience: z.string().max(200).nullable().optional(),
@@ -117,7 +134,7 @@ export function createNarrationStudioRouter(
       topic: z.string().min(1).max(2000).optional(),
       sourceText: z.string().max(15000).nullable().optional(),
       referenceText: z.string().max(15000).nullable().optional(),
-      language: z.enum(['en', 'bn', 'en-bn']).optional(),
+      language: z.enum(ALL_LANGUAGE_CODES).optional(),
       targetDurationSec: z.number().int().min(10).max(600).optional(),
       format: z.string().max(64).optional(),
       audience: z.string().max(200).nullable().optional(),
@@ -142,7 +159,7 @@ export function createNarrationStudioRouter(
       const scriptToApprove = (parsed.data.approvedScript ?? parsed.data.generatedScript ?? existing.approvedScript ?? existing.generatedScript ?? '').trim();
       const val = validateGeneratedScript(scriptToApprove, {
         targetDurationSec: parsed.data.targetDurationSec ?? existing.targetDurationSec,
-        language: (parsed.data.language ?? existing.language) as 'en' | 'bn' | 'en-bn',
+        language: parsed.data.language ?? existing.language,
         topic: parsed.data.topic ?? existing.topic,
         action: 'generate',
       });
@@ -180,7 +197,7 @@ export function createNarrationStudioRouter(
       sourceText: z.string().max(15000).optional(),
       selectedSection: z.string().max(5000).optional(),
       referenceText: z.string().max(15000).optional(),
-      language: z.enum(['en', 'bn', 'en-bn']).default('en'),
+      language: z.enum(ALL_LANGUAGE_CODES).default('en'),
       targetDurationSec: z.number().int().min(10).max(600).default(60),
       format: z.string().max(64).default('narration'),
       audience: z.string().max(200).optional(),
@@ -209,8 +226,10 @@ export function createNarrationStudioRouter(
       });
       res.json({ ok: true, result });
     } catch (err: any) {
-      res.status(400).json({
+      const isNotImplemented = typeof err?.message === 'string' && err.message.includes('LANGUAGE_NOT_IMPLEMENTED');
+      res.status(isNotImplemented ? 422 : 400).json({
         error: err?.message || 'Script generation failed.',
+        code: isNotImplemented ? 'LANGUAGE_NOT_IMPLEMENTED' : undefined,
         preservesScript: true,
       });
     }

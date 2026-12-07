@@ -36,7 +36,7 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
   const [sourceText, setSourceText] = useState('');
   const [selectedSection, setSelectedSection] = useState('');
   const [referenceText, setReferenceText] = useState('');
-  const [language, setLanguage] = useState<'en' | 'bn' | 'en-bn'>('en');
+  const [language, setLanguage] = useState<string>('en');
   const [targetDurationSec, setTargetDurationSec] = useState<number>(60);
   const [format, setFormat] = useState<string>('narration');
   const [audience, setAudience] = useState<string>('general creators');
@@ -75,6 +75,9 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
       targetWordRange?: [number, number];
       language?: { passed: boolean; warnings: string[] };
     };
+    languageProfileVersion?: string;
+    appliedRuleIds?: string[];
+    traceId?: string;
   } | null>(null);
   const [ragInfo, setRagInfo] = useState<{
     ragStatus: string;
@@ -105,10 +108,19 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
-  const loadAll = async () => {
+  const isTaskInProgress = generatingScript || synthesizingAudio || saving;
+  const activeTaskLabel = generatingScript
+    ? 'Generating or transforming narration script...'
+    : synthesizingAudio
+    ? 'Generating spoken audio & subtitles...'
+    : saving
+    ? 'Saving or approving narration project...'
+    : null;
+
+  const loadAll = async (langCode = language) => {
     try {
       const [capRes, projRes] = await Promise.all([
-        api('GET', '/narration/capabilities'),
+        api('GET', `/narration/capabilities?language=${encodeURIComponent(langCode)}`),
         api('GET', '/narration/projects'),
       ]);
       setCaps(capRes);
@@ -123,8 +135,12 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
   };
 
   useEffect(() => {
-    loadAll();
-  }, [brandId]);
+    loadAll(language);
+  }, [brandId, language]);
+
+  const registryLanguages: any[] = Array.isArray(caps?.languages) ? caps.languages : [];
+  const selectedLangEntry = registryLanguages.find((l: any) => l.code === language) || null;
+  const isSelectedLanguageSupportedForScript = selectedLangEntry ? Boolean(selectedLangEntry.scriptGenerationReady) : true;
 
   const availableLanguageVoices: any[] = (() => {
     const byLang = caps?.voicesByLanguage?.[language]?.allLanguageVoices;
@@ -394,7 +410,54 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, position: 'relative' }}>
+      <style>{`
+        .btn:disabled {
+          opacity: 0.4 !important;
+          cursor: not-allowed !important;
+          pointer-events: none !important;
+          filter: grayscale(0.35);
+        }
+      `}</style>
+      {isTaskInProgress && activeTaskLabel && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Task in progress"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(2, 6, 23, 0.65)',
+            backdropFilter: 'blur(2px)',
+            zIndex: 1200,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div
+            role="status"
+            aria-live="polite"
+            style={{
+              background: '#0d1322',
+              border: '1px solid rgba(245, 158, 11, 0.6)',
+              borderRadius: 12,
+              padding: '20px 26px',
+              maxWidth: 420,
+              textAlign: 'center',
+              color: '#fde68a',
+              boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
+            }}
+          >
+            <div style={{ fontSize: 28, marginBottom: 8 }}>⏳</div>
+            <div style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>{activeTaskLabel}</div>
+            <div style={{ fontSize: 12, color: '#cbd5e1' }}>
+              Please wait — all buttons are locked until this task completes so no other action can override it.
+            </div>
+          </div>
+        </div>
+      )}
       <div className="card" style={{ padding: 20, border: '1px solid #1e293b', background: '#0d1322' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
@@ -404,6 +467,17 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {caps?.adaptivePolicy?.mode && (
+              <span
+                className="badge"
+                style={{
+                  background: caps.adaptivePolicy.admitLocalLlm === false ? '#78350f' : '#1e293b',
+                  color: caps.adaptivePolicy.admitLocalLlm === false ? '#fde68a' : '#93c5fd',
+                }}
+              >
+                {caps.adaptivePolicy.mode} · {caps.adaptivePolicy.admissionState || 'READY'} · {caps.llmModel || 'qwen2.5:1.5b'}
+              </span>
+            )}
             <span className="badge" style={{ background: caps?.piper?.available ? '#064e3b' : '#78350f', color: caps?.piper?.available ? '#6ee7b7' : '#fde68a' }}>
               Piper TTS: {caps?.piper?.available ? `Ready (${caps.piper.installedVoices.length} voices)` : 'Unavailable'}
             </span>
@@ -412,7 +486,7 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
                 type="button"
                 className="btn btn-gold"
                 onClick={() => onUseInVideoStudio(activeProjectId, characterId)}
-                disabled={!audioResult?.wavUrl && !audioResult?.mp3Url}
+                disabled={isTaskInProgress || (!audioResult?.wavUrl && !audioResult?.mp3Url)}
                 title={audioResult ? 'Pass approved narration, audio, and SRT to Video Studio' : 'Generate audio first'}
               >
                 📹 Use in Video Studio →
@@ -421,6 +495,43 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
           </div>
         </div>
       </div>
+
+      {isTaskInProgress && activeTaskLabel && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            padding: '10px 14px',
+            borderRadius: 8,
+            fontSize: 13,
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            background: 'rgba(245, 158, 11, 0.14)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+            color: '#fde68a',
+          }}
+        >
+          <span aria-hidden="true">⏳</span>
+          <span>{activeTaskLabel} Actions are temporarily locked so another task cannot override this run.</span>
+        </div>
+      )}
+
+      {caps?.adaptivePolicy?.admitLocalLlm === false && (caps.adaptivePolicy.userFriendlySummary || caps.adaptivePolicy.admissionBlockReason) && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 8,
+            fontSize: 12,
+            background: 'rgba(245, 158, 11, 0.12)',
+            border: '1px solid rgba(245, 158, 11, 0.4)',
+            color: '#fde68a',
+          }}
+        >
+          <b>Graceful Low-Resource Mode:</b> {caps.adaptivePolicy.userFriendlySummary || caps.adaptivePolicy.admissionBlockReason}
+        </div>
+      )}
 
       {banner && (
         <div
@@ -455,10 +566,43 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <label style={{ fontSize: 12, color: '#cbd5e1' }}>
               Language
-              <select className="input" value={language} onChange={(e) => setLanguage(e.target.value as any)}>
-                <option value="en">English (en)</option>
-                <option value="bn">Bengali (বাংলা)</option>
-                <option value="en-bn">Mixed (English + Bengali)</option>
+              <select className="input" value={language} onChange={(e) => setLanguage(e.target.value)}>
+                {registryLanguages.length > 0 ? (
+                  <>
+                    <optgroup label="Indian Languages">
+                      {registryLanguages
+                        .filter((l: any) => l.region === 'indian')
+                        .map((l: any) => (
+                          <option key={l.code} value={l.code}>
+                            {l.nativeName === l.commonName ? l.commonName : `${l.commonName} — ${l.nativeName}`} ({l.code}) [{l.scriptStatus === 'SCRIPT_GENERATION_UNVERIFIED' ? 'Unverified' : l.scriptGenerationReady ? 'Script Ready' : 'Not Implemented'}]
+                          </option>
+                        ))}
+                    </optgroup>
+                    <optgroup label="International Languages">
+                      {registryLanguages
+                        .filter((l: any) => l.region === 'international')
+                        .map((l: any) => (
+                          <option key={l.code} value={l.code}>
+                            {l.nativeName === l.commonName ? l.commonName : `${l.commonName} — ${l.nativeName}`} ({l.code}) [{l.scriptStatus === 'SCRIPT_GENERATION_UNVERIFIED' ? 'Unverified' : l.scriptGenerationReady ? 'Script Ready' : 'Not Implemented'}]
+                          </option>
+                        ))}
+                    </optgroup>
+                    <optgroup label="Legacy Mixed">
+                      {registryLanguages
+                        .filter((l: any) => l.region === 'mixed')
+                        .map((l: any) => (
+                          <option key={l.code} value={l.code}>
+                            {l.commonName} ({l.code})
+                          </option>
+                        ))}
+                    </optgroup>
+                  </>
+                ) : (
+                  <>
+                    <option value="en">English (en)</option>
+                    <option value="bn">Bengali — বাংলা (bn)</option>
+                  </>
+                )}
               </select>
             </label>
             <label style={{ fontSize: 12, color: '#cbd5e1' }}>
@@ -505,14 +649,43 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
             <textarea className="input" rows={2} value={sourceText} onChange={(e) => setSourceText(e.target.value)} placeholder="Paste an existing draft or article to turn into narration..." />
           </label>
 
+          {selectedLangEntry && (
+            <div
+              style={{
+                padding: '8px 10px',
+                borderRadius: 8,
+                fontSize: 11,
+                background: selectedLangEntry.scriptGenerationReady ? 'rgba(56,189,248,0.08)' : 'rgba(245,158,11,0.12)',
+                border: `1px solid ${selectedLangEntry.scriptGenerationReady ? 'rgba(56,189,248,0.28)' : 'rgba(245,158,11,0.4)'}`,
+                color: selectedLangEntry.scriptGenerationReady ? '#bae6fd' : '#fde68a',
+              }}
+            >
+              <div>
+                <strong>{selectedLangEntry.commonName} ({selectedLangEntry.code})</strong> ·{' '}
+                {selectedLangEntry.scriptStatus === 'SCRIPT_GENERATION_AVAILABLE'
+                  ? 'Verified (Office M1)'
+                  : selectedLangEntry.scriptStatus === 'SCRIPT_GENERATION_UNVERIFIED'
+                  ? 'Unverified (Experimental — native review required)'
+                  : 'Not Implemented'}{' '}
+                · Script: <b>{selectedLangEntry.scriptStatus}</b> · TTS: <b>{selectedLangEntry.ttsStatus}</b> · Subtitles: <b>{selectedLangEntry.subtitleStatus}</b>
+                {selectedLangEntry.direction === 'rtl' && ' · RTL'}
+              </div>
+              {!selectedLangEntry.scriptGenerationReady && (
+                <div style={{ marginTop: 4 }}>
+                  {selectedLangEntry.unavailableReason || 'Script generation is not implemented for this language yet. No silent fallback will be used.'}
+                </div>
+              )}
+            </div>
+          )}
+
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-gold" disabled={generatingScript} onClick={() => handleScriptAction('generate')}>
+            <button type="button" className="btn btn-gold" disabled={isTaskInProgress || !isSelectedLanguageSupportedForScript} onClick={() => handleScriptAction('generate')}>
               {generatingScript ? 'Generating...' : '✨ Generate Script'}
             </button>
-            <button type="button" className="btn btn-outline" disabled={generatingScript || !sourceText.trim()} onClick={() => handleScriptAction('transform')}>
+            <button type="button" className="btn btn-outline" disabled={isTaskInProgress || !isSelectedLanguageSupportedForScript || !sourceText.trim()} onClick={() => handleScriptAction('transform')}>
               Transform Existing Text
             </button>
-            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('generate')}>
+            <button type="button" className="btn btn-outline" disabled={isTaskInProgress || !isSelectedLanguageSupportedForScript || !scriptText.trim()} onClick={() => handleScriptAction('generate')}>
               Regenerate
             </button>
           </div>
@@ -565,8 +738,9 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
             const maxTarget = Math.max(minTarget + 10, Math.round((targetDurationSec / 60) * (language === 'en' ? 145 : 130)));
             const withinTarget = liveWords > 0 && liveWords >= minTarget && liveWords <= maxTarget;
             const contentOk = llmMeta?.validation?.contentAcceptable !== false;
+            const languagePassed = llmMeta?.validation?.language?.passed !== false;
             const genStatus = llmMeta?.generationStatus;
-            const isBadGen = genStatus === 'TRUNCATED' || genStatus === 'REJECTED';
+            const isBadGen = genStatus === 'TRUNCATED' || genStatus === 'REJECTED' || !languagePassed;
             return (
               <>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -604,7 +778,7 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
 
                 {liveWords > 0 && (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8, fontSize: 12, color: '#cbd5e1', background: '#090d16', padding: '10px 12px', borderRadius: 6, border: '1px solid #1e293b' }}>
-                    <div>Language: <b>{language === 'bn' ? 'Bengali' : language === 'en' ? 'English' : 'Mixed'}</b></div>
+                    <div>Language: <b>{selectedLangEntry ? `${selectedLangEntry.commonName} (${selectedLangEntry.code})` : language}</b></div>
                     <div>Requested: <b>{targetDurationSec}s</b></div>
                     <div>Words: <b>{liveWords}</b> <span style={{ color: '#94a3b8' }}>(target {minTarget}–{maxTarget})</span></div>
                     <div>Est. speaking: <b>~{liveEstSec}s</b>{language === 'bn' ? ' (provisional)' : ''}</div>
@@ -660,6 +834,8 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
                             : ''}
                           {llmMeta.tokenBudgetUsed ? ` / ${llmMeta.tokenBudgetUsed} budget` : ''}
                           {llmMeta.doneReason ? ` · Stop reason: ${llmMeta.doneReason}` : ''}
+                          {llmMeta.languageProfileVersion ? ` · Profile: ${llmMeta.languageProfileVersion}` : ''}
+                          {Array.isArray(llmMeta.appliedRuleIds) ? ` · Applied learning rules: ${llmMeta.appliedRuleIds.length}` : ''}
                           {typeof llmMeta.elapsedMs === 'number' ? ` · ${(llmMeta.elapsedMs / 1000).toFixed(1)}s` : ''}
                         </div>
                       </details>
@@ -693,22 +869,58 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
           />
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('shorten')} style={{ fontSize: 12 }}>
+            <button type="button" className="btn btn-outline" disabled={isTaskInProgress || !scriptText.trim()} onClick={() => handleScriptAction('shorten')} style={{ fontSize: 12 }}>
               Shorten
             </button>
-            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('expand')} style={{ fontSize: 12 }}>
+            <button type="button" className="btn btn-outline" disabled={isTaskInProgress || !scriptText.trim()} onClick={() => handleScriptAction('expand')} style={{ fontSize: 12 }}>
               Expand
             </button>
-            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('change_tone')} style={{ fontSize: 12 }}>
+            <button type="button" className="btn btn-outline" disabled={isTaskInProgress || !scriptText.trim()} onClick={() => handleScriptAction('change_tone')} style={{ fontSize: 12 }}>
               Change Tone
             </button>
-            <button type="button" className="btn btn-outline" disabled={generatingScript || !scriptText.trim()} onClick={() => handleScriptAction('rewrite_section')} style={{ fontSize: 12 }}>
+            <button type="button" className="btn btn-outline" disabled={isTaskInProgress || !scriptText.trim()} onClick={() => handleScriptAction('rewrite_section')} style={{ fontSize: 12 }}>
               Rewrite Opening
             </button>
-            <button type="button" className="btn btn-outline" disabled={saving || !scriptText.trim()} onClick={handleSaveProject} style={{ fontSize: 12 }}>
-              Save Draft
+            <button type="button" className="btn btn-outline" disabled={isTaskInProgress || !scriptText.trim()} onClick={handleSaveProject} style={{ fontSize: 12 }}>
+              {saving ? 'Saving...' : 'Save Draft'}
             </button>
-            <button type="button" className="btn btn-gold" disabled={saving || !scriptText.trim()} onClick={handleApproveScript} style={{ fontSize: 12 }}>
+            <button
+              type="button"
+              className="btn btn-outline"
+              disabled={!scriptText.trim()}
+              onClick={() => {
+                const blob = new Blob([scriptText], { type: 'text/plain;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${(title || 'narration_script').replace(/[^a-z0-9_-]+/gi, '_')}_${language}.txt`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              style={{ fontSize: 12 }}
+            >
+              Export Script (.txt)
+            </button>
+            <button
+              type="button"
+              className="btn btn-gold"
+              disabled={
+                isTaskInProgress ||
+                !scriptText.trim() ||
+                llmMeta?.generationStatus === 'TRUNCATED' ||
+                llmMeta?.generationStatus === 'REJECTED' ||
+                llmMeta?.validation?.language?.passed === false
+              }
+              title={
+                llmMeta?.generationStatus === 'TRUNCATED' ||
+                llmMeta?.generationStatus === 'REJECTED' ||
+                llmMeta?.validation?.language?.passed === false
+                  ? 'Blocked: script was truncated or failed native-language quality check. Edit or regenerate first.'
+                  : 'Approve script for spoken audio generation'
+              }
+              onClick={handleApproveScript}
+              style={{ fontSize: 12 }}
+            >
               {isApproved ? '✓ Approved' : 'Approve Script'}
             </button>
           </div>
@@ -772,15 +984,23 @@ export function NarrationStudio({ brands, onUseInVideoStudio }: NarrationStudioP
             Tip: 0.90x–1.10x adjusts audio length naturally without distorting speech.
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#cbd5e1' }}>
-            <input type="checkbox" checked={normalizeAudio} onChange={(e) => setNormalizeAudio(e.target.checked)} />
-            Normalize audio volume &amp; apply smooth fade-in/out
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#cbd5e1', cursor: isTaskInProgress ? 'not-allowed' : 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={normalizeAudio}
+              disabled={isTaskInProgress}
+              onChange={(e) => setNormalizeAudio(e.target.checked)}
+              style={{ width: 'auto', minWidth: 16, height: 16, margin: 0, flexShrink: 0 }}
+            />
+            <span style={{ color: '#cbd5e1', lineHeight: 1.4 }}>
+              Normalize audio volume &amp; apply smooth fade-in/out
+            </span>
           </label>
 
           <button
             type="button"
             className="btn btn-gold"
-            disabled={synthesizingAudio || (!isApproved && audioMode !== 'music_only')}
+            disabled={isTaskInProgress || (!isApproved && audioMode !== 'music_only')}
             onClick={handleSynthesizeAudio}
           >
             {synthesizingAudio ? 'Generating Spoken Audio...' : '🔊 Generate Spoken Audio'}

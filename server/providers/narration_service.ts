@@ -3,6 +3,16 @@ import type { DB } from '../db.js';
 import type { ResourceCoordinator } from '../coordinator/coordinator.js';
 import type { Reservation } from '../coordinator/types.js';
 import { tokenizeUnicodeQuery, type RAGEngine } from './rag_engine.js';
+import { getLanguageEntry } from './language_registry.js';
+import { LearningProvenanceService, type ActiveProfileRule } from './learning_provenance.js';
+import {
+  getLiveAdaptiveNarrationPolicy,
+  type NarrationExecutionMode,
+} from './adaptive_narration_coordinator.js';
+import {
+  evaluateLanguageQuality,
+  type LanguageQualityEvaluation,
+} from './narration_quality.js';
 
 export type NarrationScriptAction =
   | 'generate'
@@ -36,7 +46,7 @@ export interface NarrationGenerationInput {
   sourceText?: string;
   selectedSection?: string;
   referenceText?: string;
-  language?: 'en' | 'bn' | 'en-bn';
+  language?: string;
   targetDurationSec?: number;
   format?: string;
   audience?: string;
@@ -79,7 +89,7 @@ export interface NarrationGenerationOutput {
   title: string;
   script: string;
   scenes: NarrationSceneItem[];
-  language: 'en' | 'bn' | 'en-bn';
+  language: string;
   targetDurationSec: number;
   targetWordRange: [number, number];
   estimatedDurationSec: number;
@@ -101,6 +111,12 @@ export interface NarrationGenerationOutput {
   excludedRagSources: RagSourceRef[];
   validation: ScriptValidationResult;
   elapsedMs: number;
+  traceId?: string;
+  languageProfileVersion?: string;
+  appliedRuleIds?: string[];
+  executionMode?: NarrationExecutionMode;
+  resourceSnapshot?: { totalRamMB: number; availableRamMB: number | null; freeDiskMB: number | null };
+  qualityEvaluation?: LanguageQualityEvaluation;
 }
 
 export interface NarrationProjectRecord {
@@ -112,7 +128,7 @@ export interface NarrationProjectRecord {
   topic: string;
   sourceText: string | null;
   referenceText: string | null;
-  language: 'en' | 'bn' | 'en-bn';
+  language: string;
   targetDurationSec: number;
   format: string;
   audience: string | null;
@@ -191,10 +207,10 @@ function postOllamaChatLoopback(
  * a universal Bengali speaking rate; actual FFprobe audio duration after synthesis
  * remains authoritative.
  */
-export function getSpeakingWpm(language: 'en' | 'bn' | 'en-bn' = 'en'): number {
+export function getSpeakingWpm(language = 'en'): number {
   if (language === 'en') return 135;
   if (language === 'bn') return 128; // Provisional: 68-word Piper bn_BD_google_medium sample = 31.75s
-  return 140;
+  return getLanguageEntry(language)?.speakingWpm ?? 140;
 }
 
 export function estimateNarrationDurationSec(script: string, wpm = 140): number {
@@ -205,15 +221,15 @@ export function estimateNarrationDurationSec(script: string, wpm = 140): number 
 
 export function computeOutputTokenBudget(
   maxWords: number,
-  language: 'en' | 'bn' | 'en-bn' = 'en',
+  language = 'en',
   configuredCeiling?: number
 ): number {
   const envCeil = Number(process.env.AURAVO_OLLAMA_MAX_TOKENS);
-  const rawCeiling = configuredCeiling ?? (Number.isFinite(envCeil) && envCeil > 0 ? envCeil : language === 'en' ? 600 : 960);
+  const rawCeiling = configuredCeiling ?? (Number.isFinite(envCeil) && envCeil > 0 ? envCeil : language === 'en' ? 600 : 1050);
   const safeCeiling = Math.min(1200, Math.max(200, rawCeiling)); // 8 GB Office Mac safety cap
-  if (language === 'bn') {
-    // Bengali Unicode takes ~3.5-5.5 BPE tokens/word in qwen2.5
-    return Math.min(safeCeiling, Math.max(360, Math.round(maxWords * 5.0)));
+  if (language === 'bn' || language === 'hi' || language === 'bho') {
+    // Indic Unicode scripts take ~3.5-5.5 BPE tokens/word in qwen2.5
+    return Math.min(safeCeiling, Math.max(400, Math.round(maxWords * 5.5)));
   }
   if (language === 'en-bn') {
     return Math.min(safeCeiling, Math.max(280, Math.round(maxWords * 3.5)));
@@ -265,7 +281,7 @@ export function splitScriptIntoScenes(script: string, targetDurationSec: number)
   });
 }
 
-export function getTargetWordRange(targetDurationSec: number, language: 'en' | 'bn' | 'en-bn' = 'en'): [number, number] {
+export function getTargetWordRange(targetDurationSec: number, language = 'en'): [number, number] {
   const minWpm = language === 'en' ? 125 : 105;
   const maxWpm = language === 'en' ? 145 : 130;
   const minWords = Math.max(18, Math.round((targetDurationSec / 60) * minWpm));
@@ -277,7 +293,7 @@ export function validateGeneratedScript(
   script: string,
   opts: {
     targetDurationSec: number;
-    language: 'en' | 'bn' | 'en-bn';
+    language: string;
     topic: string;
     action: NarrationScriptAction;
     doneReason?: string;
@@ -341,6 +357,34 @@ export function validateGeneratedScript(
         if (latinTokens.length >= 10 || latinTokens.length / Math.max(1, wordCount) > 0.25) {
           severeLanguageFailure = true;
         }
+      }
+    }
+  } else if (opts.language === 'hi') {
+    if (!/[\u0900-\u097F]/.test(trimmed)) {
+      languageWarnings.push('Requested Hindi script but output does not contain Devanagari text.');
+      severeLanguageFailure = true;
+    } else {
+      const latinTokens = trimmed.match(/[a-zA-Z]{2,}/g) || [];
+      if (latinTokens.length >= 4 && latinTokens.length / Math.max(1, wordCount) > 0.12) {
+        languageWarnings.push(`Substantial English leakage detected (${latinTokens.length} English words in Hindi script).`);
+        if (latinTokens.length >= 10 || latinTokens.length / Math.max(1, wordCount) > 0.25) {
+          severeLanguageFailure = true;
+        }
+      }
+    }
+  } else if (opts.language === 'bho') {
+    if (!/[\u0900-\u097F]/.test(trimmed)) {
+      languageWarnings.push('Requested Bhojpuri script but output does not contain Devanagari text.');
+      severeLanguageFailure = true;
+    } else {
+      const bhojpuriMarkers = /(?:बा|बाटे|बाड़न|हईं|रउआ|हमनी|काहे|लागल|भइल|रहल|ई|उ|खातिर|संगे|बानी)/;
+      const pureHindiCopula = /(?:^|\s)(?:है|हैं|था|थी|थे|रहा है|रही है|रहे हैं|लगता है|लगती है|घूमते हैं|लगाते हैं|पढ़ते हैं|देते हैं)(?:\s|[।!?,.]|$)/;
+      if (pureHindiCopula.test(trimmed)) {
+        languageWarnings.push('Output uses Standard Hindi verb forms (है/हैं/लगता है) instead of natural Bhojpuri (बा/बाटे/हमनी/रउआ).');
+        severeLanguageFailure = true;
+      } else if (!bhojpuriMarkers.test(trimmed)) {
+        languageWarnings.push('Output lacks authentic Bhojpuri grammatical markers (बा/बाटे/हमनी/रउआ/काहे).');
+        severeLanguageFailure = true;
       }
     }
   }
@@ -588,6 +632,15 @@ export class NarrationService {
     const startedAt = Date.now();
     const targetDurationSec = Math.min(300, Math.max(15, input.targetDurationSec ?? 60));
     const language = input.language || 'en';
+    const langEntry = getLanguageEntry(language);
+    if (!langEntry || langEntry.scriptStatus === 'NOT_IMPLEMENTED') {
+      throw new Error(
+        `LANGUAGE_NOT_IMPLEMENTED: ${
+          langEntry ? `${langEntry.commonName} (${langEntry.code})` : language
+        } — ${langEntry?.unavailableReason || 'Script generation is not implemented for this language yet. No silent language substitution is permitted.'}`,
+      );
+    }
+
     const [minWords, maxWords] = getTargetWordRange(targetDurationSec, language);
     const targetWords = Math.round((minWords + maxWords) / 2);
     const isTransform = input.action !== 'generate';
@@ -600,13 +653,38 @@ export class NarrationService {
       if (language === 'bn' && !/[\u0980-\u09FF]/.test(src)) {
         throw new Error('Cannot transform script in Bengali mode because the current text contains no Bengali script.');
       }
+      if ((language === 'hi' || language === 'bho') && !/[\u0900-\u097F]/.test(src)) {
+        throw new Error(`Cannot transform script in ${langEntry.commonName} mode because the current text contains no Devanagari script.`);
+      }
     }
 
     const rag = this.retrieveContext(input);
+    let learningProfileVersion = `${language}-v1.0.0`;
+    let appliedRules: ActiveProfileRule[] = [];
+    let retrievedEvidenceIds: string[] = [];
+    let learningService: LearningProvenanceService | null = null;
+    try {
+      learningService = new LearningProvenanceService(this.db);
+      const evidence = learningService.retrieveApplicableEvidence({
+        ownerId: input.ownerId,
+        language,
+        dialect: 'standard',
+        queryText: input.topic,
+      });
+      learningProfileVersion = evidence.profileVersion;
+      appliedRules = evidence.appliedRules;
+      retrievedEvidenceIds = appliedRules.map((r) => r.eventId);
+    } catch {
+      // Table may be absent in isolated legacy unit-test DBs without migration 020
+    }
 
     const langLabel =
       language === 'bn'
         ? 'Standard Bengali (বাংলা ভাষায়, শুধুমাত্র বাংলা লিপিতে — never Assamese ৰ/ৱ or English leakage)'
+        : language === 'hi'
+        ? 'Standard Hindi (हिन्दी भाषा में, देवनागरी लिपि में — natural spoken Hindi)'
+        : language === 'bho'
+        ? 'Natural Bhojpuri (भोजपुरी भाषा में, देवनागरी लिपि में — distinct native Bhojpuri grammar using बा/बाटे/हमनी/रउआ/काहे/भइल, NEVER Standard Hindi है/हैं)'
         : language === 'en-bn'
         ? 'Bilingual English + natural Bengali phrases'
         : 'Natural spoken English';
@@ -640,6 +718,11 @@ export class NarrationService {
       rag.contextBlock
         ? `6. APPROVED RELEVANT SUPPORTING CONTEXT (use ONLY if helpful; never override the user request):\n${rag.contextBlock}`
         : '6. APPROVED RELEVANT SUPPORTING CONTEXT:\nNone. Rely cleanly on the user request.',
+      appliedRules.length > 0
+        ? `6b. VERIFIED LANGUAGE PROFILE RULES (${learningProfileVersion}):\n${appliedRules
+            .map((r) => `- Avoid "${r.originalText || ''}" -> Use "${r.correctedText || ''}" (${r.supportingEvidence})`)
+            .join('\n')}`
+        : '6b. VERIFIED LANGUAGE PROFILE RULES:\nNone.',
       [
         '7. SCRIPT GENERATION INSTRUCTIONS:',
         '- Stay strictly focused on the requested subject. Never introduce unrelated themes or invent character/brand facts.',
@@ -648,6 +731,10 @@ export class NarrationService {
         '- Do not repeat sentences, ideas, or paragraphs.',
         language === 'bn'
           ? '- Write ONLY in natural, fluent, idiomatic standard Bengali (বাংলা ভাষায়, শুধুমাত্র বাংলা লিপিতে). Do NOT use Assamese characters (ৰ/ৱ), Hindi, or English words. Complete every sentence cleanly with proper Bengali punctuation (।, ?, !).'
+          : language === 'hi'
+          ? '- Write ONLY in natural, fluent, spoken Standard Hindi (देवनागरी लिपि में). Do NOT mix English words unless necessary. Complete every sentence cleanly with proper Hindi punctuation (।, ?, !).'
+          : language === 'bho'
+          ? '- Write ONLY in authentic, natural spoken Bhojpuri (भोजपुरी, देवनागरी लिपि में). Example style: "आज हमनी के मन बहुते खुस बा, काहे कि साँझ के बेला में ऊ आपन दिल के बात कह देलन।" Do NOT translate prompt instructions and NEVER use Standard Hindi verb endings (है, हैं, था, रहा है, लगता है).'
           : '- Follow the requested target language.',
         '- Do NOT expose internal retrieval labels, source IDs, metadata, or explanations about how the script was generated.',
         '- Do NOT use markdown (`**`, `#`, `---`), section headings (`[Introduction]`, `[Conclusion]`), speaker labels (`Narrator:`, `Meera:`), quotation marks around paragraphs, or `[Pause]` / `[Fade out]` tags.',
@@ -716,6 +803,15 @@ export class NarrationService {
       }
 
       const caller = this.options?.ollamaCaller ?? postOllamaChatLoopback;
+      const policy = await getLiveAdaptiveNarrationPolicy(this.modelName, {
+        coordinator: this.coordinator,
+        languageCode: language,
+        languageScriptStatus: langEntry.scriptStatus,
+        probeOllama: !this.options?.ollamaCaller,
+      });
+      if (!policy.admitLocalLlm) {
+        throw new Error(policy.admissionBlockReason || 'Local LLM admission blocked due to low memory or disk.');
+      }
       const baseBudget = computeOutputTokenBudget(maxWords, language);
       let lastTokenBudget = baseBudget;
 
@@ -727,12 +823,14 @@ export class NarrationService {
             model: this.modelName,
             stream: false,
             options: {
-              temperature: 0.55,
+              temperature: policy.temperature,
+              num_ctx: policy.numCtx,
+              repeat_penalty: policy.repeatPenalty,
               num_predict: effectiveBudget,
             },
             messages,
           },
-          60_000
+          policy.timeoutMs
         );
         if (resp.status >= 200 && resp.status < 300 && resp.body?.message?.content) {
           return {
@@ -780,15 +878,20 @@ export class NarrationService {
         ].join('\n\n');
 
         try {
-          const retryCall = await callOllama(
-            [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: actionInstruction },
-              { role: 'assistant', content: firstRaw },
-              { role: 'user', content: correctivePrompt },
-            ],
-            retryBudget
-          );
+          // Never feed malformed/truncated/wrong-language drafts back into 1.5B context on retry
+          const retryMessages =
+            validation.rejected || validation.truncated || !validation.language.passed
+              ? [
+                  { role: 'system', content: systemPrompt },
+                  { role: 'user', content: correctivePrompt },
+                ]
+              : [
+                  { role: 'system', content: systemPrompt },
+                  { role: 'user', content: actionInstruction },
+                  { role: 'assistant', content: firstRaw },
+                  { role: 'user', content: correctivePrompt },
+                ];
+          const retryCall = await callOllama(retryMessages, retryBudget);
           const retried = parseRawResponse(retryCall.content);
           const retryValidation = validateGeneratedScript(retried.script, {
             targetDurationSec,
@@ -824,6 +927,52 @@ export class NarrationService {
           ? 'REJECTED'
           : 'LLM_SUCCESS';
 
+      const qualityEvaluation = evaluateLanguageQuality({
+        script: best.script,
+        language,
+        dialect: 'standard',
+        doneReason: activeMeta.doneReason,
+        contentWarnings: validation.contentFormatting.warnings,
+        languageWarnings: validation.language.warnings,
+        severeLanguageFailure: Boolean(validation.rejected && !validation.language.passed),
+        truncated: Boolean(validation.truncated),
+        durationTooShort: validation.duration.status === 'TOO_SHORT',
+      });
+
+      let traceId: string | undefined;
+      if (learningService) {
+        try {
+          const trace = learningService.recordGenerationTrace({
+            ownerId: input.ownerId,
+            language,
+            dialect: 'standard',
+            modelName: this.modelName,
+            modelVersion: 'ollama',
+            retrievedEvidenceIds,
+            appliedRuleIds: retrievedEvidenceIds,
+            attributionBreakdown: {
+              directQuotations: [],
+              adaptedExamples: appliedRules.map((r) => ({
+                eventId: r.eventId,
+                originalText: r.originalText,
+                correctedText: r.correctedText,
+              })),
+              generalGuidance: [`Target ${langEntry.commonName} (${langEntry.code}) narration`],
+              modelGenerated: best.script,
+              unknownProvenance: [],
+            },
+            validationResults: validation as unknown as Record<string, unknown>,
+            capabilitySnapshot: {
+              executionMode: policy.mode,
+              numCtx: policy.numCtx,
+              ...policy.hostSnapshot,
+            },
+            generatedScript: best.script,
+          });
+          traceId = trace?.traceId;
+        } catch {}
+      }
+
       return {
         title: best.title,
         script: best.script,
@@ -857,6 +1006,12 @@ export class NarrationService {
           },
         },
         elapsedMs: Date.now() - startedAt,
+        traceId,
+        languageProfileVersion: learningProfileVersion,
+        appliedRuleIds: retrievedEvidenceIds,
+        executionMode: policy.mode,
+        resourceSnapshot: policy.hostSnapshot,
+        qualityEvaluation,
       };
     } catch (err: any) {
       if (isTransform) {
@@ -864,7 +1019,7 @@ export class NarrationService {
         throw err;
       }
       // Explicit deterministic fallback (never misrepresented as LLM output)
-      const fallbackScript = this.buildDeterministicFallback(input, targetDurationSec);
+      const fallbackScript = this.buildDeterministicFallback(input, targetDurationSec, appliedRules);
       const scenes = splitScriptIntoScenes(fallbackScript, targetDurationSec);
       const fallbackValidation = validateGeneratedScript(fallbackScript, {
         targetDurationSec,
@@ -872,6 +1027,34 @@ export class NarrationService {
         topic: input.topic,
         action: input.action,
       });
+      let traceId: string | undefined;
+      if (learningService) {
+        try {
+          const trace = learningService.recordGenerationTrace({
+            ownerId: input.ownerId,
+            language,
+            dialect: 'standard',
+            modelName: 'DETERMINISTIC_FALLBACK',
+            modelVersion: '1.0',
+            retrievedEvidenceIds,
+            appliedRuleIds: retrievedEvidenceIds,
+            attributionBreakdown: {
+              directQuotations: [],
+              adaptedExamples: appliedRules.map((r) => ({
+                eventId: r.eventId,
+                originalText: r.originalText,
+                correctedText: r.correctedText,
+              })),
+              generalGuidance: [`Deterministic ${langEntry.commonName} script template`],
+              modelGenerated: fallbackScript,
+              unknownProvenance: [],
+            },
+            validationResults: fallbackValidation,
+            generatedScript: fallbackScript,
+          });
+          traceId = trace?.traceId;
+        } catch {}
+      }
       return {
         title: `${input.topic.slice(0, 60)} (Fallback Draft)`,
         script: fallbackScript,
@@ -901,6 +1084,9 @@ export class NarrationService {
           },
         },
         elapsedMs: Date.now() - startedAt,
+        traceId,
+        languageProfileVersion: learningProfileVersion,
+        appliedRuleIds: retrievedEvidenceIds,
       };
     } finally {
       if (reservation) {
@@ -911,18 +1097,46 @@ export class NarrationService {
     }
   }
 
-  private buildDeterministicFallback(input: NarrationGenerationInput, targetDurationSec: number): string {
+  private buildDeterministicFallback(
+    input: NarrationGenerationInput,
+    targetDurationSec: number,
+    appliedRules: ActiveProfileRule[] = [],
+  ): string {
+    const applyRules = (text: string) => {
+      let out = text;
+      for (const rule of appliedRules) {
+        if (rule.originalText && rule.correctedText && out.includes(rule.originalText)) {
+          out = out.split(rule.originalText).join(rule.correctedText);
+        }
+      }
+      return out;
+    };
+
     if (input.sourceText && input.sourceText.trim()) {
       const cleaned = input.sourceText.trim();
       if (input.action === 'shorten') {
-        return cleaned.split(/(?<=[.!?।])\s+/).slice(0, 3).join(' ');
+        return applyRules(cleaned.split(/(?<=[.!?।])\s+/).slice(0, 3).join(' '));
       }
-      return cleaned;
+      return applyRules(cleaned);
     }
     if (input.language === 'bn') {
-      return `ব্যর্থতা কখনোই শেষ কথা নয়, এটি নতুন করে শুরু করার প্রথম ধাপ।\n\n"${input.topic}" আমাদের শেখায় যে প্রতিটি হোঁচট আমাদের আরও দৃঢ় ও প্রস্তুত করে তোলে।\n\nআজই আবার উঠে দাঁড়ান, নিজের লক্ষ্যে স্থির থাকুন, এবং এগিয়ে চলুন।`;
+      return applyRules(
+        `ব্যর্থতা কখনোই শেষ কথা নয়, এটি নতুন করে শুরু করার প্রথম ধাপ।\n\n"${input.topic}" আমাদের শেখায় যে প্রতিটি হোঁচট আমাদের আরও দৃঢ় ও প্রস্তুত করে তোলে।\n\nআজই আবার উঠে দাঁড়ান, নিজের লক্ষ্যে স্থির থাকুন, এবং এগিয়ে চলুন।`,
+      );
     }
-    return `Every setback feels heavy in the moment, yet failure is rarely the end of the story.\n\nWhen we face "${input.topic}", each obstacle tests our resolve and sharpens what truly matters. What separates those who stall from those who rise is the decision to learn, adapt, and take the next step.\n\n${input.callToAction || `Take a breath, trust the work you have put in, and begin again today.`}`;
+    if (input.language === 'hi') {
+      return applyRules(
+        `हर कठिन समय हमें कुछ नया सिखाकर जाता है, और यही अनुभव हमारी सबसे बड़ी ताकत बनता है।\n\n"${input.topic}" की कहानी हमें याद दिलाती है कि निरंतर प्रयास और धैर्य से कोई भी राह आसान हो सकती है।\n\nआज एक छोटा लेकिन पक्का कदम उठाइए और अपने लक्ष्य की ओर आगे बढ़िए।`,
+      );
+    }
+    if (input.language === 'bho') {
+      return applyRules(
+        `हार से कबो घबराए के ना चाहीं, काहे कि हर ठोकर आदमी के अउरी मजबूत बनावेला।\n\n"${input.topic}" पर सोचे के बा त ईहे समझ में आवेला कि हमनी के मेहनत अउर हिम्मत से कवनो मुश्किल राह आसान हो सकेला।\n\nआज हम बहुत खुश है कि रउआ सभे आपन कदम आगे बढ़ावत बानी।`,
+      );
+    }
+    return applyRules(
+      `Every setback feels heavy in the moment, yet failure is rarely the end of the story.\n\nWhen we face "${input.topic}", each obstacle tests our resolve and sharpens what truly matters. What separates those who stall from those who rise is the decision to learn, adapt, and take the next step.\n\n${input.callToAction || `Take a breath, trust the work you have put in, and begin again today.`}`,
+    );
   }
 
   private mapRow(row: any): NarrationProjectRecord {
@@ -1067,7 +1281,7 @@ export class NarrationService {
       topic: string;
       sourceText: string | null;
       referenceText: string | null;
-      language: 'en' | 'bn' | 'en-bn';
+      language: string;
       targetDurationSec: number;
       format: string;
       audience: string | null;

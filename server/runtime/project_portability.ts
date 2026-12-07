@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { z } from 'zod';
+import { ALL_LANGUAGE_CODES } from '../providers/language_registry.js';
 import type { DB } from '../db.js';
 import type { ExecutionProfileId, ProviderReadiness } from './adaptive_planner.js';
 
@@ -104,7 +105,7 @@ export const AdaptiveProjectMetadataSchema = z
     revision: z.number().int().min(1).optional(),
     storyBrief: z.string().max(8000).default(''),
     script: z.string().max(25000).default(''),
-    language: z.enum(['en', 'bn', 'en-bn']).default('en'),
+    language: z.enum(ALL_LANGUAGE_CODES).default('en'),
     tone: z.string().max(200).default('emotional storytelling'),
     targetDurationSec: z.number().int().min(10).max(600).default(60),
     scenes: z.array(PortableSceneSchema).default([]),

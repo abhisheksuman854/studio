@@ -5,6 +5,7 @@ import type { DB } from './db.js';
 import { uid } from './crud.js';
 import type { RAGEngine } from './providers/rag_engine.js';
 import { NarrationService } from './providers/narration_service.js';
+import { ALL_LANGUAGE_CODES } from './providers/language_registry.js';
 import type { AdaptiveExecutionPlanner } from './runtime/adaptive_planner.js';
 import {
   ConnectedSceneSchema,
@@ -205,7 +206,7 @@ export function createConnectedWorkflowRouter(
       name: z.string().min(1).max(160),
       storyBrief: z.string().min(1).max(8000),
       description: z.string().max(4000).optional(),
-      language: z.enum(['en', 'bn', 'en-bn']).default('en'),
+      language: z.enum(ALL_LANGUAGE_CODES).default('en'),
       audience: z.string().max(200).default('general creators'),
       format: z.string().max(64).default('narration'),
       tone: z.string().max(200).default('emotional storytelling'),
@@ -258,7 +259,7 @@ export function createConnectedWorkflowRouter(
     const schema = z.object({
       name: z.string().min(1).max(160).optional(),
       storyBrief: z.string().min(1).max(8000).optional(),
-      language: z.enum(['en', 'bn', 'en-bn']).optional(),
+      language: z.enum(ALL_LANGUAGE_CODES).optional(),
       audience: z.string().max(200).optional(),
       format: z.string().max(64).optional(),
       tone: z.string().max(200).optional(),

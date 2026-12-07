@@ -11,6 +11,7 @@ import { createJobsRouter } from './jobs.js';
 import { createExperimentsRouter } from './experiments.js';
 import { createMotionStudioRouter } from './motion_studio.js';
 import { createNarrationStudioRouter } from './narration_studio.js';
+import { createLearningRoutes } from './learning_routes.js';
 import { createVideoStudioRouter } from './video_studio.js';
 import { createAdminRouter } from './admin_routes.js';
 import {
@@ -334,6 +335,7 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
   api.use('/experiments', createExperimentsRouter(db, { baseDir: opts.modelsDir }));
   api.use('/motion', createMotionStudioRouter(db, opts.providers?.coordinator));
   api.use('/narration', createNarrationStudioRouter(db, opts.providers));
+  api.use('/learning', createLearningRoutes(db));
   api.use('/videos', createVideoStudioRouter(db, opts.providers?.coordinator));
   api.use('/adaptive', createAdaptiveRouter(db, adaptivePlanner));
   api.use(

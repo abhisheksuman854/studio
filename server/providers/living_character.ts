@@ -60,6 +60,8 @@ export const LIVING_HEAD_PRESETS = [
 ];
 
 export class LivingCharacterProvider {
+  public readonly isPhotorealistic = false as const;
+  public readonly qualityTier = 'LEGACY_EXPERIMENTAL_2D' as const;
   private db: DB;
   private coordinator?: any;
   private pythonPath: string;

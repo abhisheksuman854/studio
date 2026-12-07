@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useAuravoCapabilities, getFeatureGate } from './product_views';
+import { PhotorealisticFacePanel } from './photorealistic_face_panel';
 
 type Row = Record<string, any>;
 
@@ -1163,6 +1164,9 @@ export function VideoStudio({
           ))}
         </div>
       </div>
+
+      {/* Phase 1 Photorealistic Eye Gaze & Facial Performance Boundary */}
+      <PhotorealisticFacePanel selectedCharacterId={selectedCharacterId} api={api} />
 
       {/* New Project Modal */}
       {showNewProjectModal && (
