@@ -1,0 +1,43 @@
+{
+  "slug": "first-short-platform-four",
+  "title": "At 4 AM on Platform Four, Nobody Saw Him Studying #Shorts",
+  "language": "en-IN",
+  "voice": "Rishi",
+  "speechRateWpm": 165,
+  "captionStyle": "kinetic-pop",
+  "description": "In a small railway town in Uttar Pradesh, Aarav had no study room—only a dim streetlamp near Platform Four and four hours before the morning shift. Real effort rarely has an audience, until the day it changes everything.",
+  "tags": [
+    "Shorts",
+    "IndianMotivation",
+    "SmallTownDreams",
+    "InspirationalStory",
+    "HardWork",
+    "Storytelling"
+  ],
+  "scenes": [
+    {
+      "id": "scene-1-hook",
+      "narration": "At four in the morning, while the whole town slept, Aarav sat under the dim light of Platform Four.",
+      "visualQuery": "train station",
+      "fallbackQuery": "indian railway"
+    },
+    {
+      "id": "scene-2-struggle",
+      "narration": "His father's tea stall opened at seven, so those quiet hours before dawn were the only classroom he had.",
+      "visualQuery": "rain window",
+      "fallbackQuery": "city night"
+    },
+    {
+      "id": "scene-3-turning-point",
+      "narration": "Three times he failed the state exam, and three times he opened the same worn notebook the very next morning.",
+      "visualQuery": "books reading",
+      "fallbackQuery": "writing notebook"
+    },
+    {
+      "id": "scene-4-ending",
+      "narration": "The day his name appeared on the final list, the train didn't stop for applause—but his mother finally slept in peace.",
+      "visualQuery": "sunrise sky",
+      "fallbackQuery": "morning sky"
+    }
+  ]
+}

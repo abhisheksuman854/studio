@@ -1,0 +1,14 @@
+node_modules
+.git
+.claude
+.env
+config/credentials.json
+config/tokens.json
+config/workspaces
+data/
+logs/
+temp/
+uploads/
+reports/growth/
+coverage/
+*.log
