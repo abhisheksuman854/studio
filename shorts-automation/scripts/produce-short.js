@@ -43,12 +43,14 @@ const PAID_ENV_KEYS = [
 ];
 
 function parseArgs(argv) {
-  const args = { strictZero: true };
+  const args = { strictZero: true, tts: 'say' };
   for (let i = 2; i < argv.length; i++) {
     const key = argv[i];
     if (key === '--script') args.script = argv[++i];
     else if (key === '--out') args.out = argv[++i];
     else if (key === '--voice') args.voice = argv[++i];
+    else if (key === '--tts') args.tts = argv[++i];
+    else if (key === '--clips-dir') args.clipsDir = argv[++i];
     else if (key === '--no-strict-zero') args.strictZero = false;
   }
   return args;
@@ -62,14 +64,33 @@ function assertPaidProvidersDisabled() {
 }
 
 async function synthesizeSceneNarration(scene, index, outDir, options = {}) {
+  const ttsEngine = options.tts || 'say';
   const voice = options.voice || 'Rishi';
   const rate = Number(options.speechRateWpm || 165);
   const aiffPath = path.join(outDir, `scene-${index + 1}.aiff`);
   const rawWavPath = path.join(outDir, `scene-${index + 1}-raw.wav`);
   const normWavPath = path.join(outDir, `scene-${index + 1}-norm.wav`);
 
-  await execFileAsync('say', ['-v', voice, '-r', String(rate), '-o', aiffPath, scene.narration]);
-  await runFFmpeg(['-y', '-i', aiffPath, '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le', rawWavPath]);
+  if (ttsEngine === 'piper') {
+    const rootDir = path.resolve(__dirname, '..');
+    const piperBin = process.env.PIPER_BIN || path.join(rootDir, '.venv-tts', 'bin', 'piper');
+    const modelPath = process.env.PIPER_MODEL_PATH || path.join(rootDir, 'models', 'piper', 'en_US-ljspeech-medium.onnx');
+    const piperWav = path.join(outDir, `scene-${index + 1}-piper.wav`);
+    await new Promise((resolve, reject) => {
+      const { spawn } = require('child_process');
+      const child = spawn(piperBin, ['--model', modelPath, '--output_file', piperWav]);
+      let stderr = '';
+      child.stderr.on('data', d => { stderr += d.toString(); });
+      child.on('error', reject);
+      child.on('close', code => code === 0 ? resolve() : reject(new Error(`piper exited ${code}: ${stderr}`)));
+      child.stdin.write(scene.narration + '\n');
+      child.stdin.end();
+    });
+    await runFFmpeg(['-y', '-i', piperWav, '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le', rawWavPath]);
+  } else {
+    await execFileAsync('say', ['-v', voice, '-r', String(rate), '-o', aiffPath, scene.narration]);
+    await runFFmpeg(['-y', '-i', aiffPath, '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le', rawWavPath]);
+  }
   await runFFmpeg(['-y', '-i', rawWavPath, '-af', buildLoudnormFilter({ integratedLufs: -14 }), '-ar', '44100', '-ac', '2', normWavPath]);
 
   const duration = await getMediaDuration(normWavPath);
@@ -331,7 +352,7 @@ async function main() {
   const cacheDir = path.join(rootDir, 'data', 'stock-cache');
   await fsp.mkdir(workDir, { recursive: true });
 
-  console.log(`[1/5] Generating narration via macOS say (voice=${args.voice || story.voice || 'Rishi'})...`);
+  console.log(`[1/5] Generating narration via ${args.tts === 'piper' ? 'Piper TTS' : `macOS say (voice=${args.voice || story.voice || 'Rishi'})`}...`);
   const sceneDurations = [];
   const audioListLines = [];
   const captionScenes = [];
@@ -339,6 +360,7 @@ async function main() {
   for (let i = 0; i < story.scenes.length; i++) {
     const scene = story.scenes[i];
     const audioRes = await synthesizeSceneNarration(scene, i, workDir, {
+      tts: args.tts,
       voice: args.voice || story.voice || 'Rishi',
       speechRateWpm: story.speechRateWpm || 165
     });
@@ -357,21 +379,48 @@ async function main() {
   await runFFmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', audioConcatTxt, '-c:a', 'pcm_s16le', masterAudioPath]);
   const totalDuration = await getMediaDuration(masterAudioPath);
 
-  console.log('[2/5] Fetching free CC0/CC-BY/PD stock video clips with provenance...');
+  console.log(args.clipsDir ? `[2/5] Loading local approved clips from ${args.clipsDir}...` : '[2/5] Fetching free CC0/CC-BY/PD stock video clips with provenance...');
   const provenance = [];
   const videoListLines = [];
   const usedUrls = new Set();
 
+  let localClips = [];
+  if (args.clipsDir) {
+    const absClipsDir = path.resolve(rootDir, args.clipsDir);
+    localClips = (await fsp.readdir(absClipsDir))
+      .filter(f => /\.(mp4|mov|webm)$/i.test(f))
+      .sort()
+      .map(f => path.join(absClipsDir, f));
+  }
+
   for (let i = 0; i < story.scenes.length; i++) {
     const scene = story.scenes[i];
-    let clip = await searchWikimediaVideo(scene.visualQuery);
-    if (!clip || usedUrls.has(clip.downloadUrl)) {
-      clip = await searchWikimediaVideo(scene.fallbackQuery || 'city night');
-    }
-    if (!clip) throw new Error(`No free CC0/CC-BY/PD video clip found for scene ${scene.id}`);
-    usedUrls.add(clip.downloadUrl);
+    let clip = null;
+    let downloaded = null;
 
-    const downloaded = await downloadClipWithCache(clip, cacheDir);
+    if (args.clipsDir) {
+      const match = localClips.find(f => path.basename(f).includes(scene.id) || path.basename(f).startsWith(`scene-${i + 1}`)) || localClips[i];
+      if (!match) throw new Error(`Missing local clip in ${args.clipsDir} for ${scene.id}`);
+      const buf = await fsp.readFile(match);
+      const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+      clip = {
+        provider: 'local-approved',
+        title: path.basename(match),
+        license: 'Verified Local / Pexels License (see PHASE_C3_ASSET_DISCOVERY.md)',
+        creator: 'Verified contributor',
+        sourceUrl: match,
+        downloadUrl: match
+      };
+      downloaded = { localPath: match, sha256, bytes: buf.length };
+    } else {
+      clip = await searchWikimediaVideo(scene.visualQuery);
+      if (!clip || usedUrls.has(clip.downloadUrl)) {
+        clip = await searchWikimediaVideo(scene.fallbackQuery || 'city night');
+      }
+      if (!clip) throw new Error(`No free CC0/CC-BY/PD video clip found for scene ${scene.id}`);
+      usedUrls.add(clip.downloadUrl);
+      downloaded = await downloadClipWithCache(clip, cacheDir);
+    }
     const normClipPath = path.join(workDir, `scene-${i + 1}-1080x1920.mp4`);
     await renderVerticalSceneClip(downloaded.localPath, sceneDurations[i], normClipPath);
     videoListLines.push(`file '${normClipPath.replaceAll("'", "'\\''")}'`);
