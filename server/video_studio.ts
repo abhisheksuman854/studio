@@ -572,6 +572,9 @@ export function createVideoStudioRouter(db: DB, coordinator?: any) {
         characterBadge: z.boolean().optional().default(true),
         narrationText: z.string().max(1000).optional(),
         narrationVoice: z.string().max(50).optional().default('Samantha'),
+        narrationAudioUrl: z.string().max(500).optional(),
+        subtitleSrtUrl: z.string().max(500).optional(),
+        narrationProjectId: z.number().int().positive().optional(),
         bgmTrack: z.string().max(100).optional().default('auravo_ambient_lounge'),
         voiceVolume: z.number().min(0.0).max(2.0).optional().default(1.1),
         bgmVolume: z.number().min(0.0).max(1.0).optional().default(0.25),
@@ -596,6 +599,9 @@ export function createVideoStudioRouter(db: DB, coordinator?: any) {
         characterBadge,
         narrationText,
         narrationVoice,
+        narrationAudioUrl,
+        subtitleSrtUrl,
+        narrationProjectId,
         bgmTrack,
         voiceVolume,
         bgmVolume,
@@ -617,8 +623,16 @@ export function createVideoStudioRouter(db: DB, coordinator?: any) {
         return res.status(400).json({ error: 'Selected animation does not belong to the selected character' });
       }
 
+      if (narrationProjectId) {
+        const ownedNarration = db.prepare('SELECT id FROM narration_projects WHERE id=? AND ownerId=?').get(narrationProjectId, userId);
+        if (!ownedNarration) {
+          return res.status(404).json({ error: 'Narration project not found or not owned by user' });
+        }
+      }
+
       // Execute composition
       const result = await videoStudio.composeVideo({
+        ownerId: userId,
         characterId,
         animationId,
         title,
@@ -630,6 +644,8 @@ export function createVideoStudioRouter(db: DB, coordinator?: any) {
         characterBadge,
         narrationText,
         narrationVoice,
+        narrationAudioUrl,
+        subtitleSrtUrl,
         bgmTrack,
         voiceVolume,
         bgmVolume,

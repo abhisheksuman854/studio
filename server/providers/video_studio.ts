@@ -69,6 +69,7 @@ export const CANVAS_STYLES: readonly { id: CanvasStyleType; label: string; descr
 ] as const;
 
 export interface VideoCompositionOptions {
+  ownerId?: number;
   characterId: number;
   animationId: number;
   title: string;
@@ -80,6 +81,8 @@ export interface VideoCompositionOptions {
   characterBadge?: boolean;
   narrationText?: string;
   narrationVoice?: string;
+  narrationAudioUrl?: string;
+  subtitleSrtUrl?: string;
   bgmTrack?: string;
   voiceVolume?: number;
   bgmVolume?: number;
@@ -161,6 +164,86 @@ export function getPythonPath(): string {
     if (fs.existsSync(c)) return c;
   }
   return 'python3';
+}
+
+export function resolveApprovedStorageFile(rawUrl: string, allowedFolder: 'audio' | 'subtitles' | 'videos' | 'living' | 'images'): string {
+  const cleaned = String(rawUrl || '').trim();
+  if (!cleaned || cleaned.includes('..') || cleaned.includes('\0')) {
+    throw new Error(`INVALID_STORAGE_PATH: Unsafe path "${rawUrl}"`);
+  }
+  const filename = path.basename(cleaned);
+  if (!/^[a-zA-Z0-9_.-]+$/.test(filename)) {
+    throw new Error(`INVALID_STORAGE_PATH: Invalid filename "${filename}"`);
+  }
+  const rootDir = path.resolve('./data/storage', allowedFolder);
+  const fullPath = path.resolve(rootDir, filename);
+  if (!fullPath.startsWith(rootDir + path.sep)) {
+    throw new Error(`INVALID_STORAGE_PATH: Path escapes approved storage root`);
+  }
+  return fullPath;
+}
+
+export interface SrtCue {
+  index: number;
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export function parseSrtCues(srtContent: string): SrtCue[] {
+  const blocks = String(srtContent || '').replace(/\r\n/g, '\n').trim().split(/\n\n+/);
+  const cues: SrtCue[] = [];
+  const toSec = (ts: string) => {
+    const m = ts.trim().match(/^(\d+):(\d+):(\d+)[,.](\d+)$/);
+    if (!m) return 0;
+    return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4].padEnd(3, '0')) / 1000;
+  };
+  for (const block of blocks) {
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length < 3) continue;
+    const timeLineIdx = lines.findIndex((l) => l.includes('-->'));
+    if (timeLineIdx === -1) continue;
+    const [startRaw, endRaw] = lines[timeLineIdx].split('-->');
+    const text = lines.slice(timeLineIdx + 1).join(' ').trim();
+    const startSec = toSec(startRaw);
+    const endSec = toSec(endRaw);
+    if (text && endSec > startSec) {
+      cues.push({ index: cues.length, startSec, endSec, text });
+    }
+  }
+  return cues;
+}
+
+async function renderSrtPngOverlaysWithChrome(
+  cues: SrtCue[],
+  width: number,
+  height: number,
+  workDir: string
+): Promise<Array<{ pngPath: string; startSec: number; endSec: number }>> {
+  const chromeBin = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  if (!fs.existsSync(chromeBin) || cues.length === 0) return [];
+  fs.mkdirSync(workDir, { recursive: true });
+  const results: Array<{ pngPath: string; startSec: number; endSec: number }> = [];
+  const escapeHtml = (s: string) =>
+    s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+  for (const cue of cues) {
+    const htmlPath = path.join(workDir, `sub_${String(cue.index).padStart(3, '0')}.html`);
+    const pngPath = path.join(workDir, `sub_${String(cue.index).padStart(3, '0')}.png`);
+    const html = `<!doctype html><html><body style="margin:0;width:${width}px;height:${height}px;display:flex;align-items:flex-end;justify-content:center;padding:0 72px ${Math.round(height * 0.16)}px 72px;box-sizing:border-box;background:transparent;"><div style="font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;font-weight:800;font-size:${Math.round(width * 0.048)}px;line-height:1.25;text-align:center;color:#FFFFFF;background:rgba(12,16,24,0.78);padding:18px 30px;border-radius:18px;border:2px solid rgba(250,204,21,0.55);text-shadow:0 3px 10px rgba(0,0,0,0.9);max-width:${width - 144}px;">${escapeHtml(cue.text)}</div></body></html>`;
+    fs.writeFileSync(htmlPath, html, 'utf8');
+    await execFileAsync(chromeBin, [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-sandbox',
+      `--window-size=${width},${height}`,
+      '--default-background-color=00000000',
+      `--screenshot=${pngPath}`,
+      `file://${htmlPath}`,
+    ], { timeout: 15_000 });
+    results.push({ pngPath, startSec: cue.startSec, endSec: cue.endSec });
+  }
+  return results;
 }
 
 export async function validateComposedVideo(
@@ -295,7 +378,9 @@ export class VideoStudioProvider {
     }
 
     const animFilename = path.basename(animation.videoUrl);
-    const animDiskPath = path.resolve('./data/storage/videos', animFilename);
+    const videosCandidate = path.resolve('./data/storage/videos', animFilename);
+    const livingCandidate = path.resolve('./data/storage/living', animFilename);
+    const animDiskPath = fs.existsSync(videosCandidate) ? videosCandidate : livingCandidate;
     if (!fs.existsSync(animDiskPath)) {
       throw new Error(`ANIMATION_FILE_MISSING: Source animation video file "${animFilename}" not found on disk`);
     }
@@ -325,23 +410,51 @@ export class VideoStudioProvider {
       ownerId,
       async () => {
     let tempNarrationPath: string | null = null;
+    let shouldDeleteTempNarration = false;
     let tempOverlayPath: string | null = null;
+    let subtitleOverlays: Array<{ pngPath: string; startSec: number; endSec: number }> = [];
+    let resolvedSrtPath: string | null = null;
+    let subtitleRenderMode: 'BURNED_OVERLAY' | 'SOFT_MOV_TEXT' | 'SIDECAR_SRT' | 'NONE' = 'NONE';
+    const subWorkDir = path.join(videosDir, `sub_work_${timestamp}`);
 
     try {
-      // 5. Narration Synthesis (if requested)
+      // 5. Narration Audio Resolution (Narration Studio handoff OR LocalTTS fallback)
       let narrationDuration = 0;
-      const narrationText = options.narrationText?.trim();
-      if (narrationText) {
-        try {
-          const ttsRes = await this.ttsProvider.synthesize(
-            narrationText,
-            options.narrationVoice || 'Samantha'
-          );
-          tempNarrationPath = ttsRes.filePath;
-          narrationDuration = ttsRes.durationSec;
-        } catch (err: any) {
-          console.warn('[VideoStudio] TTS synthesis failed:', err);
+      if (options.narrationAudioUrl?.trim()) {
+        const audioDiskPath = resolveApprovedStorageFile(options.narrationAudioUrl, 'audio');
+        if (!fs.existsSync(audioDiskPath)) {
+          throw new Error(`NARRATION_AUDIO_MISSING: Narration audio file not found at "${options.narrationAudioUrl}"`);
         }
+        tempNarrationPath = audioDiskPath;
+        const { stdout: probeAudioRaw } = await execFileAsync(getFfprobePath(), [
+          '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', audioDiskPath,
+        ]);
+        narrationDuration = parseFloat(String(probeAudioRaw || '').trim()) || 0;
+      } else {
+        const narrationText = options.narrationText?.trim();
+        if (narrationText) {
+          try {
+            const ttsRes = await this.ttsProvider.synthesize(
+              narrationText,
+              options.narrationVoice || 'Samantha'
+            );
+            tempNarrationPath = ttsRes.filePath;
+            shouldDeleteTempNarration = true;
+            narrationDuration = ttsRes.durationSec;
+          } catch (err: any) {
+            console.warn('[VideoStudio] TTS synthesis failed:', err);
+          }
+        }
+      }
+
+      if (options.subtitleSrtUrl?.trim()) {
+        resolvedSrtPath = resolveApprovedStorageFile(options.subtitleSrtUrl, 'subtitles');
+        if (!fs.existsSync(resolvedSrtPath)) {
+          throw new Error(`SUBTITLE_SRT_MISSING: Subtitle SRT file not found at "${options.subtitleSrtUrl}"`);
+        }
+        const cues = parseSrtCues(fs.readFileSync(resolvedSrtPath, 'utf8'));
+        subtitleOverlays = await renderSrtPngOverlaysWithChrome(cues, targetW, targetH, subWorkDir);
+        subtitleRenderMode = subtitleOverlays.length > 0 ? 'BURNED_OVERLAY' : 'SOFT_MOV_TEXT';
       }
 
       // 6. Calculate total target duration
@@ -413,9 +526,19 @@ export class VideoStudioProvider {
         ffmpegArgs.push('-i', tempNarrationPath);
       }
 
+      let srtInputIdx = -1;
+      const overlayPngIndices: number[] = [];
       if (bgmPath && fs.existsSync(bgmPath) && fs.statSync(bgmPath).size > 0) {
         bgmInputIdx = currentInputIdx++;
         ffmpegArgs.push('-stream_loop', '-1', '-i', bgmPath);
+      }
+      for (const subPng of subtitleOverlays) {
+        overlayPngIndices.push(currentInputIdx++);
+        ffmpegArgs.push('-i', subPng.pngPath);
+      }
+      if (resolvedSrtPath && fs.existsSync(resolvedSrtPath)) {
+        srtInputIdx = currentInputIdx++;
+        ffmpegArgs.push('-i', resolvedSrtPath);
       }
 
       // Build video filter graph
@@ -443,11 +566,20 @@ export class VideoStudioProvider {
         );
       }
 
+      let vLabel = 'base_canvas';
       if (overlayInputIdx !== -1) {
-        filterParts.push(`[${overlayInputIdx}:v]setsar=1[ovr_in]`, `[base_canvas][ovr_in]overlay=0:0,scale=${targetW}:${targetH},setsar=1,format=yuv420p[vout]`);
-      } else {
-        filterParts.push(`[base_canvas]scale=${targetW}:${targetH},setsar=1,format=yuv420p[vout]`);
+        filterParts.push(`[${overlayInputIdx}:v]setsar=1[ovr_in]`, `[${vLabel}][ovr_in]overlay=0:0[v_with_ovr]`);
+        vLabel = 'v_with_ovr';
       }
+      subtitleOverlays.forEach((subPng, idx) => {
+        const nextLabel = `v_sub_${idx}`;
+        const inputNum = overlayPngIndices[idx];
+        filterParts.push(
+          `[${vLabel}][${inputNum}:v]overlay=0:0:enable='between(t,${subPng.startSec.toFixed(3)},${subPng.endSec.toFixed(3)})'[${nextLabel}]`
+        );
+        vLabel = nextLabel;
+      });
+      filterParts.push(`[${vLabel}]scale=${targetW}:${targetH},setsar=1,format=yuv420p[vout]`);
 
       // Build audio filter graph
       const hasVoice = voiceInputIdx !== -1;
@@ -479,6 +611,10 @@ export class VideoStudioProvider {
         );
       } else {
         ffmpegArgs.push('-an');
+      }
+
+      if (srtInputIdx !== -1) {
+        ffmpegArgs.push('-map', `${srtInputIdx}:s:0`, '-c:s', 'mov_text');
       }
 
       ffmpegArgs.push(
@@ -563,7 +699,9 @@ export class VideoStudioProvider {
         },
         subtitleConfig: {
           subtitleText: options.subtitleText,
-          renderedInOverlay: hasSubtitle,
+          subtitleSrtUrl: options.subtitleSrtUrl || null,
+          renderedInOverlay: hasSubtitle || subtitleOverlays.length > 0,
+          subtitleRenderMode,
         },
         renderStats: {
           renderTimeMs: renderDurationMs,
@@ -573,16 +711,411 @@ export class VideoStudioProvider {
         },
       };
     } finally {
-      // Clean up temporary audio and overlay files
-      if (tempNarrationPath && fs.existsSync(tempNarrationPath)) {
+      // Clean up temporary audio and overlay files (never delete persisted Narration Studio WAV)
+      if (shouldDeleteTempNarration && tempNarrationPath && fs.existsSync(tempNarrationPath)) {
         try { fs.unlinkSync(tempNarrationPath); } catch (_) {}
       }
       if (tempOverlayPath && fs.existsSync(tempOverlayPath)) {
         try { fs.unlinkSync(tempOverlayPath); } catch (_) {}
       }
+      if (fs.existsSync(subWorkDir)) {
+        try { fs.rmSync(subWorkDir, { recursive: true, force: true }); } catch (_) {}
+      }
     }
     },
     { enforceHeadroom: true },
+    );
+  }
+
+  /**
+   * Composes a 1080x1920 vertical storytelling video from an approved character portrait,
+   * Narration Studio audio WAV, and SRT subtitles (burned via Chrome Headless RGBA overlays + soft mov_text).
+   * Explicitly labeled as composed portrait storytelling, NOT neural facial animation.
+   */
+  public async composePortraitStoryVideo(options: {
+    portraitImageUrl: string;
+    narrationAudioUrl: string;
+    subtitleSrtUrl: string;
+    title: string;
+    aspectRatio?: AspectRatioType;
+  }): Promise<ComposedVideoResult & { subtitleRenderMode: 'BURNED_OVERLAY' | 'SOFT_MOV_TEXT' }> {
+    const startTime = Date.now();
+    const timestamp = Date.now();
+    const aspectRatio = options.aspectRatio || '9:16';
+    const targetW = aspectRatio === '16:9' ? 1920 : 1080;
+    const targetH = aspectRatio === '9:16' ? 1920 : 1080;
+
+    const portraitPath = resolveApprovedStorageFile(options.portraitImageUrl, 'images');
+    const audioPath = resolveApprovedStorageFile(options.narrationAudioUrl, 'audio');
+    const srtPath = resolveApprovedStorageFile(options.subtitleSrtUrl, 'subtitles');
+    if (!fs.existsSync(portraitPath)) throw new Error(`PORTRAIT_MISSING: ${options.portraitImageUrl}`);
+    if (!fs.existsSync(audioPath)) throw new Error(`NARRATION_AUDIO_MISSING: ${options.narrationAudioUrl}`);
+    if (!fs.existsSync(srtPath)) throw new Error(`SUBTITLE_SRT_MISSING: ${options.subtitleSrtUrl}`);
+
+    const { stdout: probeAudioRaw } = await execFileAsync(getFfprobePath(), [
+      '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', audioPath,
+    ]);
+    const targetDuration = Math.max(3.0, parseFloat(String(probeAudioRaw || '').trim()) || 10.0);
+
+    const videosDir = path.resolve('./data/storage/videos');
+    fs.mkdirSync(videosDir, { recursive: true });
+    const slug = options.title.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 28) || 'trend_short';
+    const outFilename = `trend_short_${slug}_${timestamp}.mp4`;
+    const outputPath = path.join(videosDir, outFilename);
+    const thumbFilename = `thumb_${slug}_${timestamp}.png`;
+    const thumbPath = path.join(videosDir, thumbFilename);
+    const contactFilename = `contact_${slug}_${timestamp}.png`;
+    const contactPath = path.join(videosDir, contactFilename);
+    const subWorkDir = path.join(videosDir, `sub_story_${timestamp}`);
+
+    const cues = parseSrtCues(fs.readFileSync(srtPath, 'utf8'));
+    const subtitleOverlays = await renderSrtPngOverlaysWithChrome(cues, targetW, targetH, subWorkDir);
+    const subtitleRenderMode = subtitleOverlays.length > 0 ? 'BURNED_OVERLAY' : 'SOFT_MOV_TEXT';
+
+    return withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.VIDEO_COMPOSE,
+      `trend_story_${timestamp}`,
+      async () => {
+        try {
+          const ffmpegBin = getFfmpegPath();
+          const ffmpegArgs: string[] = [
+            '-y',
+            '-loop', '1', '-t', targetDuration.toFixed(3), '-i', portraitPath,
+            '-i', audioPath,
+          ];
+          const overlayIndices: number[] = [];
+          let nextIdx = 2;
+          for (const sub of subtitleOverlays) {
+            overlayIndices.push(nextIdx++);
+            ffmpegArgs.push('-i', sub.pngPath);
+          }
+          const srtIdx = nextIdx++;
+          ffmpegArgs.push('-i', srtPath);
+
+          const filterParts: string[] = [
+            `[0:v]split=2[fg_in][bg_in]`,
+            `[bg_in]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},boxblur=28:6,eq=brightness=-0.12,setsar=1[bg_blur]`,
+            `[fg_in]scale=${targetW}:-1:force_original_aspect_ratio=decrease,setsar=1[fg_scaled]`,
+            `[bg_blur][fg_scaled]overlay=(${targetW}-w)/2:(${targetH}-h)/2-140,setsar=1[base_canvas]`,
+          ];
+          let vLabel = 'base_canvas';
+          subtitleOverlays.forEach((sub, idx) => {
+            const nextLabel = `v_sub_${idx}`;
+            filterParts.push(
+              `[${vLabel}][${overlayIndices[idx]}:v]overlay=0:0:enable='between(t,${sub.startSec.toFixed(3)},${sub.endSec.toFixed(3)})'[${nextLabel}]`
+            );
+            vLabel = nextLabel;
+          });
+          filterParts.push(`[${vLabel}]scale=${targetW}:${targetH},setsar=1,format=yuv420p[vout]`);
+          filterParts.push(`[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[aout]`);
+
+          ffmpegArgs.push(
+            '-filter_complex', filterParts.join(';'),
+            '-map', '[vout]',
+            '-map', '[aout]',
+            '-map', `${srtIdx}:s:0`,
+            '-c:v', 'libx264',
+            '-preset', 'fast',
+            '-profile:v', 'main',
+            '-pix_fmt', 'yuv420p',
+            '-r', '30',
+            '-c:a', 'aac',
+            '-b:a', '192k',
+            '-c:s', 'mov_text',
+            '-movflags', '+faststart',
+            '-shortest',
+            outputPath
+          );
+
+          await runManagedChildProcess(ffmpegBin, ['-nostdin', ...ffmpegArgs], { timeoutMs: 120_000 });
+          const midSec = Math.max(0.5, targetDuration / 2);
+          await runManagedChildProcess(ffmpegBin, ['-nostdin', '-y', '-ss', String(midSec), '-i', outputPath, '-vframes', '1', '-vf', 'scale=540:-1', thumbPath], { timeoutMs: 30_000 });
+          await runManagedChildProcess(ffmpegBin, ['-nostdin', '-y', '-i', outputPath, '-vf', 'fps=0.4,scale=270:480,tile=4x2', '-vframes', '1', contactPath], { timeoutMs: 30_000 }).catch(() => {});
+
+          const probe = await validateComposedVideo(outputPath, {
+            width: targetW,
+            height: targetH,
+            minDuration: 2.0,
+            expectAudio: true,
+          });
+
+          return {
+            videoPath: outputPath,
+            videoUrl: `/api/media/videos/${outFilename}`,
+            thumbnailUrl: `/api/media/videos/${thumbFilename}`,
+            contactSheetUrl: fs.existsSync(contactPath) ? `/api/media/videos/${contactFilename}` : undefined,
+            width: probe.width,
+            height: probe.height,
+            aspectRatio,
+            resolution: `${probe.width}x${probe.height}`,
+            durationSec: probe.durationSec,
+            fps: probe.fps,
+            sha256: probe.sha256,
+            fileSize: probe.fileSizeBytes,
+            compositionConfig: {
+              mode: 'COMPOSED_PORTRAIT_STORYTELLING',
+              portraitImageUrl: options.portraitImageUrl,
+              aspectRatio,
+            },
+            audioConfig: {
+              narrationAudioUrl: options.narrationAudioUrl,
+              hasAudio: probe.hasAudio,
+              audioCodec: probe.audioCodec,
+            },
+            subtitleConfig: {
+              subtitleSrtUrl: options.subtitleSrtUrl,
+              subtitleRenderMode,
+            },
+            subtitleRenderMode,
+            renderStats: {
+              renderTimeMs: Date.now() - startTime,
+              hasAudio: probe.hasAudio,
+              audioChannels: probe.audioChannels || 2,
+              canvasStyle: 'blurred_backdrop',
+            },
+          };
+        } finally {
+          if (fs.existsSync(subWorkDir)) {
+            try { fs.rmSync(subWorkDir, { recursive: true, force: true }); } catch (_) {}
+          }
+        }
+      },
+      { enforceHeadroom: false }
+    );
+  }
+
+  /**
+   * Composes a multi-scene 1080x1920 Visual Explainer video using Chrome Headless
+   * motion-graphic scene cards + Piper narration WAV + burned-in SRT subtitles.
+   * Does not pretend to be character animation.
+   */
+  public async composeVisualExplainerVideo(options: {
+    scenes: Array<{
+      sceneNumber: number;
+      heading: string;
+      narration: string;
+      visualStat?: string;
+      visualSubtext?: string;
+      layout?: 'hook_stat' | 'comparison' | 'flow' | 'impact' | 'takeaway';
+    }>;
+    narrationAudioUrl: string;
+    subtitleSrtUrl: string;
+    title: string;
+    aspectRatio?: AspectRatioType;
+  }): Promise<ComposedVideoResult & { subtitleRenderMode: 'BURNED_OVERLAY' | 'SOFT_MOV_TEXT'; distinctVisualShots: number }> {
+    const startTime = Date.now();
+    const timestamp = Date.now();
+    const aspectRatio = options.aspectRatio || '9:16';
+    const targetW = 1080;
+    const targetH = 1920;
+
+    const audioPath = resolveApprovedStorageFile(options.narrationAudioUrl, 'audio');
+    const srtPath = resolveApprovedStorageFile(options.subtitleSrtUrl, 'subtitles');
+    if (!fs.existsSync(audioPath)) throw new Error(`NARRATION_AUDIO_MISSING: ${options.narrationAudioUrl}`);
+    if (!fs.existsSync(srtPath)) throw new Error(`SUBTITLE_SRT_MISSING: ${options.subtitleSrtUrl}`);
+
+    const { stdout: probeAudioRaw } = await execFileAsync(getFfprobePath(), [
+      '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', audioPath,
+    ]);
+    const totalDuration = Math.max(4.0, parseFloat(String(probeAudioRaw || '').trim()) || 25.0);
+
+    const videosDir = path.resolve('./data/storage/videos');
+    fs.mkdirSync(videosDir, { recursive: true });
+    const slug = options.title.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 26) || 'explainer';
+    const outFilename = `explainer_${slug}_${timestamp}.mp4`;
+    const outputPath = path.join(videosDir, outFilename);
+    const thumbFilename = `thumb_exp_${slug}_${timestamp}.png`;
+    const thumbPath = path.join(videosDir, thumbFilename);
+    const contactFilename = `contact_exp_${slug}_${timestamp}.png`;
+    const contactPath = path.join(videosDir, contactFilename);
+    const workDir = path.join(videosDir, `exp_work_${timestamp}`);
+    const subWorkDir = path.join(workDir, 'subs');
+    fs.mkdirSync(workDir, { recursive: true });
+
+    const chromeBin = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    const escapeHtml = (s: string) =>
+      String(s || '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+    const palettes = [
+      { bg: 'linear-gradient(160deg, #0b1120 0%, #172554 55%, #0f172a 100%)', accent: '#38bdf8', badge: 'HOOK' },
+      { bg: 'linear-gradient(160deg, #111827 0%, #312e81 55%, #0f172a 100%)', accent: '#a78bfa', badge: 'THE SHIFT' },
+      { bg: 'linear-gradient(160deg, #090d16 0%, #064e3b 55%, #0f172a 100%)', accent: '#34d399', badge: 'HOW IT WORKS' },
+      { bg: 'linear-gradient(160deg, #18181b 0%, #7c2d12 55%, #0f172a 100%)', accent: '#fb923c', badge: 'REAL IMPACT' },
+      { bg: 'linear-gradient(160deg, #0f172a 0%, #1e293b 55%, #020617 100%)', accent: '#facc15', badge: 'TAKEAWAY' },
+    ];
+
+    const sceneWordCounts = options.scenes.map((s) => Math.max(3, s.narration.split(/\s+/).filter(Boolean).length));
+    const totalWords = sceneWordCounts.reduce((a, b) => a + b, 0);
+    const sceneCards: Array<{ pngPath: string; durationSec: number }> = [];
+
+    for (let i = 0; i < options.scenes.length; i++) {
+      const sc = options.scenes[i];
+      const pal = palettes[i % palettes.length];
+      const dur = Math.max(2.0, totalDuration * (sceneWordCounts[i] / totalWords));
+      const htmlPath = path.join(workDir, `scene_${i + 1}.html`);
+      const pngPath = path.join(workDir, `scene_${i + 1}.png`);
+      const progressDots = options.scenes
+        .map((_, idx) => `<div style="width:${idx === i ? 54 : 18}px;height:10px;border-radius:99px;background:${idx === i ? pal.accent : 'rgba(255,255,255,0.22)'};"></div>`)
+        .join('');
+
+      const visualBlock = sc.layout === 'comparison'
+        ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;width:100%;margin-top:36px;">
+             <div style="background:rgba(255,255,255,0.06);border:2px solid rgba(248,113,113,0.45);border-radius:24px;padding:34px;">
+               <div style="font-size:28px;font-weight:800;color:#fca5a5;margin-bottom:14px;">OLD WAY</div>
+               <div style="font-size:36px;font-weight:700;color:#e2e8f0;line-height:1.3;">Manual search &amp; ad-heavy feeds</div>
+             </div>
+             <div style="background:rgba(56,189,248,0.12);border:2px solid ${pal.accent};border-radius:24px;padding:34px;">
+               <div style="font-size:28px;font-weight:800;color:${pal.accent};margin-bottom:14px;">NEW WAY</div>
+               <div style="font-size:36px;font-weight:700;color:#ffffff;line-height:1.3;">${escapeHtml(sc.visualStat || 'AI-guided discovery')}</div>
+             </div>
+           </div>`
+        : sc.layout === 'flow'
+          ? `<div style="display:flex;flex-direction:column;gap:20px;width:100%;margin-top:34px;">
+               <div style="display:flex;align-items:center;gap:22px;background:rgba(255,255,255,0.07);border-left:8px solid ${pal.accent};border-radius:18px;padding:24px 28px;font-size:36px;font-weight:700;color:#f8fafc;">1. Intent Prompt</div>
+               <div style="display:flex;align-items:center;gap:22px;background:rgba(255,255,255,0.07);border-left:8px solid ${pal.accent};border-radius:18px;padding:24px 28px;font-size:36px;font-weight:700;color:#f8fafc;">2. AI Shortlist</div>
+               <div style="display:flex;align-items:center;gap:22px;background:rgba(255,255,255,0.07);border-left:8px solid ${pal.accent};border-radius:18px;padding:24px 28px;font-size:36px;font-weight:700;color:#f8fafc;">3. ${escapeHtml(sc.visualStat || 'New Brand Chosen')}</div>
+             </div>`
+          : `<div style="margin-top:36px;background:rgba(255,255,255,0.07);border:2px solid ${pal.accent};border-radius:30px;padding:48px 40px;width:100%;box-sizing:border-box;">
+               <div style="font-size:88px;font-weight:900;color:${pal.accent};line-height:1.08;">${escapeHtml(sc.visualStat || sc.heading)}</div>
+               <div style="font-size:38px;font-weight:600;color:#e2e8f0;margin-top:20px;line-height:1.32;">${escapeHtml(sc.visualSubtext || '')}</div>
+             </div>`;
+
+      const html = `<!doctype html><html><body style="margin:0;width:1080px;height:1920px;background:${pal.bg};font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;color:#ffffff;padding:110px 76px 430px 76px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="background:rgba(255,255,255,0.1);border:2px solid ${pal.accent};color:${pal.accent};padding:12px 26px;border-radius:99px;font-size:28px;font-weight:800;letter-spacing:1.5px;">${pal.badge}</span>
+          <div style="display:flex;gap:12px;align-items:center;">${progressDots}</div>
+        </div>
+        <div style="display:flex;flex-direction:column;">
+          <div style="font-size:66px;font-weight:900;line-height:1.15;letter-spacing:-0.5px;color:#ffffff;">${escapeHtml(sc.heading)}</div>
+          ${visualBlock}
+        </div>
+        <div style="font-size:24px;color:rgba(226,232,240,0.65);font-weight:600;">Visual Explainer · Auravo Studio</div>
+      </body></html>`;
+
+      fs.writeFileSync(htmlPath, html, 'utf8');
+      await execFileAsync(chromeBin, [
+        '--headless=new', '--disable-gpu', '--no-sandbox',
+        '--window-size=1080,1920', `--screenshot=${pngPath}`, `file://${htmlPath}`,
+      ], { timeout: 15_000 });
+      sceneCards.push({ pngPath, durationSec: dur });
+    }
+
+    const cues = parseSrtCues(fs.readFileSync(srtPath, 'utf8'));
+    const subtitleOverlays = await renderSrtPngOverlaysWithChrome(cues, targetW, targetH, subWorkDir);
+    const subtitleRenderMode = subtitleOverlays.length > 0 ? 'BURNED_OVERLAY' : 'SOFT_MOV_TEXT';
+
+    return withResourceAdmission(
+      this.coordinator,
+      WORKLOAD_PROFILES.VIDEO_COMPOSE,
+      `visual_explainer_${timestamp}`,
+      async () => {
+        try {
+          const ffmpegBin = getFfmpegPath();
+          const concatTxtPath = path.join(workDir, 'scenes.txt');
+          const concatLines = sceneCards.map((c) => `file '${c.pngPath.replaceAll("'", "'\\''")}'\nduration ${c.durationSec.toFixed(3)}`);
+          concatLines.push(`file '${sceneCards[sceneCards.length - 1].pngPath.replaceAll("'", "'\\''")}'`);
+          fs.writeFileSync(concatTxtPath, concatLines.join('\n') + '\n', 'utf8');
+
+          const ffmpegArgs: string[] = [
+            '-y',
+            '-f', 'concat', '-safe', '0', '-i', concatTxtPath,
+            '-i', audioPath,
+          ];
+          const overlayIndices: number[] = [];
+          let nextIdx = 2;
+          for (const sub of subtitleOverlays) {
+            overlayIndices.push(nextIdx++);
+            ffmpegArgs.push('-i', sub.pngPath);
+          }
+          const srtIdx = nextIdx++;
+          ffmpegArgs.push('-i', srtPath);
+
+          const filterParts: string[] = [`[0:v]fps=30,scale=${targetW}:${targetH},setsar=1[base_v]`];
+          let vLabel = 'base_v';
+          subtitleOverlays.forEach((sub, idx) => {
+            const nextLabel = `v_sub_${idx}`;
+            filterParts.push(
+              `[${vLabel}][${overlayIndices[idx]}:v]overlay=0:0:enable='between(t,${sub.startSec.toFixed(3)},${sub.endSec.toFixed(3)})'[${nextLabel}]`
+            );
+            vLabel = nextLabel;
+          });
+          filterParts.push(`[${vLabel}]format=yuv420p[vout]`);
+          filterParts.push(`[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[aout]`);
+
+          ffmpegArgs.push(
+            '-filter_complex', filterParts.join(';'),
+            '-map', '[vout]',
+            '-map', '[aout]',
+            '-map', `${srtIdx}:s:0`,
+            '-c:v', 'libx264',
+            '-preset', 'fast',
+            '-profile:v', 'main',
+            '-pix_fmt', 'yuv420p',
+            '-r', '30',
+            '-c:a', 'aac',
+            '-b:a', '192k',
+            '-c:s', 'mov_text',
+            '-movflags', '+faststart',
+            '-t', totalDuration.toFixed(3),
+            outputPath
+          );
+
+          await runManagedChildProcess(ffmpegBin, ['-nostdin', ...ffmpegArgs], { timeoutMs: 120_000 });
+          const midSec = Math.max(0.5, totalDuration / 2);
+          await runManagedChildProcess(ffmpegBin, ['-nostdin', '-y', '-ss', String(midSec), '-i', outputPath, '-vframes', '1', '-vf', 'scale=540:-1', thumbPath], { timeoutMs: 30_000 });
+          await runManagedChildProcess(ffmpegBin, ['-nostdin', '-y', '-i', outputPath, '-vf', 'fps=0.35,scale=270:480,tile=4x2', '-vframes', '1', contactPath], { timeoutMs: 30_000 }).catch(() => {});
+
+          const probe = await validateComposedVideo(outputPath, {
+            width: targetW,
+            height: targetH,
+            minDuration: 3.0,
+            expectAudio: true,
+          });
+
+          return {
+            videoPath: outputPath,
+            videoUrl: `/api/media/videos/${outFilename}`,
+            thumbnailUrl: `/api/media/videos/${thumbFilename}`,
+            contactSheetUrl: fs.existsSync(contactPath) ? `/api/media/videos/${contactFilename}` : undefined,
+            width: probe.width,
+            height: probe.height,
+            aspectRatio,
+            resolution: `${probe.width}x${probe.height}`,
+            durationSec: probe.durationSec,
+            fps: probe.fps,
+            sha256: probe.sha256,
+            fileSize: probe.fileSizeBytes,
+            compositionConfig: {
+              mode: 'VISUAL_EXPLAINER_MULTI_SCENE',
+              distinctVisualShots: sceneCards.length,
+              aspectRatio,
+            },
+            audioConfig: {
+              narrationAudioUrl: options.narrationAudioUrl,
+              hasAudio: probe.hasAudio,
+              audioCodec: probe.audioCodec,
+            },
+            subtitleConfig: {
+              subtitleSrtUrl: options.subtitleSrtUrl,
+              subtitleRenderMode,
+            },
+            subtitleRenderMode,
+            distinctVisualShots: sceneCards.length,
+            renderStats: {
+              renderTimeMs: Date.now() - startTime,
+              hasAudio: probe.hasAudio,
+              audioChannels: probe.audioChannels || 2,
+              canvasStyle: 'visual_explainer',
+            },
+          };
+        } finally {
+          if (fs.existsSync(workDir)) {
+            try { fs.rmSync(workDir, { recursive: true, force: true }); } catch (_) {}
+          }
+        }
+      },
+      { enforceHeadroom: false }
     );
   }
 }

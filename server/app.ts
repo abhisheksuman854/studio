@@ -23,6 +23,7 @@ import { CapabilityService } from './runtime/capability_service.js';
 import { AdaptiveExecutionPlanner } from './runtime/adaptive_planner.js';
 import { createAdaptiveRouter } from './adaptive_routes.js';
 import { createConnectedWorkflowRouter } from './connected_routes.js';
+import { createTrendReleaseRouter } from './trend_routes.js';
 import { RAGEngine } from './providers/rag_engine.js';
 
 const hash = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
@@ -346,6 +347,7 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
     })
   );
   api.use('/admin', createAdminRouter(db, { capabilityService, coordinator: opts.providers?.coordinator }));
+  api.use('/trend-release', createTrendReleaseRouter(db, { coordinator: opts.providers?.coordinator }));
   app.use('/api', api);
   app.use('/api', (_q, res) => res.status(404).json({ error: 'not found' }));
 

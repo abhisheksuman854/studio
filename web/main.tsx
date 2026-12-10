@@ -21,6 +21,7 @@ import { CharactersStudio } from './character_studio';
 import { AdaptiveStudio } from './adaptive_studio';
 import { ConnectedWorkspace } from './connected_workspace';
 import { NarrationStudio } from './narration_studio';
+import { TrendReleaseView } from './trend_release';
 import { VideoStudio } from './video_studio';
 import { AdminConsole } from './admin_console';
 
@@ -4460,6 +4461,7 @@ function App() {
 
   const PRIMARY_TABS = [
     { id: 'Dashboard', label: '📊 Dashboard' },
+    { id: 'Trend-to-Video', label: '🚀 Trend-to-Video' },
     { id: 'Story Workflow', label: '🎬 Story Workflow' },
     { id: 'Adaptive Studio', label: '✨ Adaptive Studio' },
     { id: 'Projects', label: '📁 Projects' },
@@ -4637,6 +4639,9 @@ function App() {
                   setTab('Video Studio');
                 }}
               />
+            )}
+            {tab === 'Trend-to-Video' && (
+              <TrendReleaseView userRole={user?.role} />
             )}
             {tab === 'Adaptive Studio' && (
               <AdaptiveStudio onNavigate={(t) => { setTab(t); refresh(); }} />
