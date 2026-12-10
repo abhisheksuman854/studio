@@ -15,6 +15,7 @@ import { createVideoStudioRouter } from './video_studio.js';
 import { createAdminRouter } from './admin_routes.js';
 import {
   hasPermission,
+  recordRbacAudit,
   requireAuth,
   resolveSessionAuth,
   type AuthenticatedRequest,
@@ -172,6 +173,45 @@ export function createApp(db: DB, opts: { secureCookie?: boolean; modelsDir?: st
 
     if (belongsToOtherUser) {
       return res.status(403).json({ error: 'forbidden: asset belongs to another user' });
+    }
+
+    // Evaluation-only assets are strictly restricted to ROOT_ADMIN / SYSTEM_ADMIN
+    if (hasCharTable) {
+      const evalChar = db
+        .prepare(
+          `SELECT id, ownerId FROM characters
+           WHERE referenceImage LIKE ?
+             AND (json_extract(metadata, '$.evaluationOnly') = 1 OR json_extract(generationParameters, '$.evaluationOnly') = 1)`
+        )
+        .get(`%${filename}%`) as { id: number; ownerId: number } | undefined;
+      if (evalChar) {
+        const authCtx = resolveSessionAuth(db, req);
+        if (!authCtx || (authCtx.role !== 'ROOT_ADMIN' && authCtx.role !== 'SYSTEM_ADMIN')) {
+          if (authCtx) {
+            recordRbacAudit(db, {
+              actorUserId: authCtx.userId,
+              actorRole: authCtx.role,
+              action: 'SDXL_EVALUATION_ASSET_DENIED',
+              targetType: 'media_asset',
+              targetId: filename,
+              tenantId: authCtx.tenantId,
+              details: { characterId: evalChar.id },
+            });
+          }
+          return res.status(403).json({
+            error: 'forbidden: evaluation-only assets are restricted to ROOT_ADMIN / SYSTEM_ADMIN',
+          });
+        }
+        recordRbacAudit(db, {
+          actorUserId: authCtx.userId,
+          actorRole: authCtx.role,
+          action: 'SDXL_EVALUATION_ASSET_ACCESSED',
+          targetType: 'media_asset',
+          targetId: filename,
+          tenantId: authCtx.tenantId,
+          details: { characterId: evalChar.id },
+        });
+      }
     }
 
     res.sendFile(safePath);

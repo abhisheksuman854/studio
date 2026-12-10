@@ -40,15 +40,34 @@ def main():
         os.path.join(os.path.expanduser("~"), ".local", "share", "auravo", "models", "phase2b", "cache"),
     )
     parser.add_argument("--cache-dir", default=default_cache, help="Local HF cache directory")
+    parser.add_argument("--reference-image", default=None, help="Optional reference portrait path for IP-Adapter Plus Face conditioning")
+    parser.add_argument("--ip-adapter-scale", type=float, default=0.6, help="IP-Adapter Plus Face conditioning strength (0.0 to 1.0)")
     args = parser.parse_args()
 
     t0 = time.time()
     cache_dir = os.path.expanduser(args.cache_dir)
     seed = args.seed if args.seed is not None else int(time.time()) % 1000000
 
+    ref_face_img = None
+    use_ip_adapter = bool(args.reference_image)
+    if use_ip_adapter:
+        if not os.path.isfile(args.reference_image):
+            raise FileNotFoundError(f"Reference image not found: {args.reference_image}")
+        raw_ref = Image.open(args.reference_image).convert("RGB")
+        if raw_ref.width < 64 or raw_ref.height < 64:
+            raise ValueError(f"Reference image too small ({raw_ref.width}x{raw_ref.height})")
+        # Crop upper-center head/face region for IP-Adapter Plus Face (isolates face/eyes/hairline from torso/background)
+        rw, rh = raw_ref.size
+        left = int(rw * 0.22)
+        right = int(rw * 0.78)
+        top = int(rh * 0.05)
+        bottom = int(rh * 0.58)
+        ref_face_img = raw_ref.crop((left, top, right, bottom)).resize((512, 512), Image.Resampling.LANCZOS)
+
     from huggingface_hub import hf_hub_download
     from safetensors.torch import load_file
     from diffusers import StableDiffusionXLPipeline, UNet2DConditionModel, EulerDiscreteScheduler
+    from transformers import CLIPVisionModelWithProjection
 
     base_repo = "stabilityai/stable-diffusion-xl-base-1.0"
     lightning_repo = "ByteDance/SDXL-Lightning"
@@ -63,14 +82,45 @@ def main():
     gc.collect()
 
     # Step 2: Assemble Pipeline
-    pipe = StableDiffusionXLPipeline.from_pretrained(
-        base_repo,
-        unet=unet,
-        torch_dtype=torch.float16,
-        variant="fp16",
-        cache_dir=cache_dir,
-        local_files_only=True
-    )
+    image_encoder = None
+    if use_ip_adapter:
+        ip_adapter_rev = "9bf28b38530e55ffa91c6d82e5161a982c22f284"
+        image_encoder = CLIPVisionModelWithProjection.from_pretrained(
+            "h94/IP-Adapter",
+            subfolder="models/image_encoder",
+            revision=ip_adapter_rev,
+            torch_dtype=torch.float16,
+            cache_dir=cache_dir,
+            local_files_only=True,
+        )
+        pipe = StableDiffusionXLPipeline.from_pretrained(
+            base_repo,
+            unet=unet,
+            image_encoder=image_encoder,
+            torch_dtype=torch.float16,
+            variant="fp16",
+            cache_dir=cache_dir,
+            local_files_only=True,
+        )
+        pipe.load_ip_adapter(
+            "h94/IP-Adapter",
+            subfolder="sdxl_models",
+            weight_name="ip-adapter-plus-face_sdxl_vit-h.safetensors",
+            revision=ip_adapter_rev,
+            cache_dir=cache_dir,
+            local_files_only=True,
+        )
+        clamped_scale = max(0.0, min(1.0, float(args.ip_adapter_scale)))
+        pipe.set_ip_adapter_scale(clamped_scale)
+    else:
+        pipe = StableDiffusionXLPipeline.from_pretrained(
+            base_repo,
+            unet=unet,
+            torch_dtype=torch.float16,
+            variant="fp16",
+            cache_dir=cache_dir,
+            local_files_only=True
+        )
     pipe.scheduler = EulerDiscreteScheduler.from_config(
         pipe.scheduler.config,
         timestep_spacing="trailing"
@@ -88,16 +138,19 @@ def main():
     # Step 3: Denoising on MPS
     t_denoise_start = time.time()
     generator = torch.Generator(device="cpu").manual_seed(seed)
-    denoise_out = pipe(
-        prompt=args.prompt,
-        negative_prompt=args.negative_prompt,
-        num_inference_steps=args.steps,
-        guidance_scale=0,
-        generator=generator,
-        width=args.width,
-        height=args.height,
-        output_type="latent"
-    )
+    pipe_kwargs = {
+        "prompt": args.prompt,
+        "negative_prompt": args.negative_prompt,
+        "num_inference_steps": args.steps,
+        "guidance_scale": 0,
+        "generator": generator,
+        "width": args.width,
+        "height": args.height,
+        "output_type": "latent",
+    }
+    if use_ip_adapter and ref_face_img is not None:
+        pipe_kwargs["ip_adapter_image"] = ref_face_img
+    denoise_out = pipe(**pipe_kwargs)
     if device == "mps":
         torch.mps.synchronize()
     denoise_dur = time.time() - t_denoise_start
@@ -168,13 +221,17 @@ def main():
             "negative_prompt": args.negative_prompt,
             "seed": seed,
             "steps": args.steps,
-            "dimensions": f"{args.width}x{args.height}"
+            "dimensions": f"{args.width}x{args.height}",
+            "conditioning_method": "IP_ADAPTER_PLUS_FACE_SDXL_VIT_H" if use_ip_adapter else "TEXT_TO_IMAGE",
+            "ip_adapter_scale": max(0.0, min(1.0, float(args.ip_adapter_scale))) if use_ip_adapter else None,
         }
     }
 
     # Teardown
     del pipe
     del unet
+    if image_encoder is not None:
+        del image_encoder
     del denoise_out
     del raw_latents
     del scaled_latents

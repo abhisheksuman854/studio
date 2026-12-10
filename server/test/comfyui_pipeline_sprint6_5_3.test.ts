@@ -275,6 +275,7 @@ test('Sprint 6.5.3: Job lifecycle, result retrieval, failure states, timeout, an
       coordinator: coordinator1,
       storageDir: tmpStorage,
       pollIntervalMs: 10,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
 
     const initial = service1.enqueueJob(1, {
@@ -310,6 +311,7 @@ test('Sprint 6.5.3: Job lifecycle, result retrieval, failure states, timeout, an
       coordinator: coordinator2,
       storageDir: tmpStorage,
       pollIntervalMs: 10,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const j2 = service2.enqueueJob(1, { prompt: 'Test down' });
     const res2 = await service2.waitForJob(j2.jobId);
@@ -327,6 +329,7 @@ test('Sprint 6.5.3: Job lifecycle, result retrieval, failure states, timeout, an
       coordinator: coordinator3,
       storageDir: tmpStorage,
       pollIntervalMs: 10,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const j3 = service3.enqueueJob(1, { prompt: 'Test timeout' });
     const res3 = await service3.waitForJob(j3.jobId);
@@ -344,6 +347,7 @@ test('Sprint 6.5.3: Job lifecycle, result retrieval, failure states, timeout, an
       coordinator: coordinator4,
       storageDir: tmpStorage,
       pollIntervalMs: 15,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const j4 = service4.enqueueJob(1, { prompt: 'Test cancel' });
     // Wait until promptId is assigned (RUNNING)
@@ -400,6 +404,7 @@ test('Sprint 6.5.3: Ollama (LLM) and ComfyUI (SDXL) mutual exclusion via Resourc
       coordinator,
       storageDir: tmpStorage,
       pollIntervalMs: 15,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
 
     const job = service.enqueueJob(1, { prompt: 'Portrait with exclusive admission' });
@@ -434,6 +439,7 @@ test('Sprint 6.5.3: Character Studio ComfyUI API endpoints propagate character m
     coordinator,
     storageDir: tmpStorage,
     pollIntervalMs: 10,
+    hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
   });
 
   const app = createApp(db);

@@ -7,6 +7,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { uid } from './crud.js';
 import type { DB } from './db.js';
+import { resolveSessionAuth, recordRbacAudit } from './authz.js';
+import { ResourceAdmissionError } from './runtime/resource_admission.js';
 import { LocalImageProvider } from './providers/image.js';
 import { LocalLLMProvider, createDefaultLLMProvider } from './providers/llm.js';
 import { OriginalityEngine } from './providers/originality.js';
@@ -18,7 +20,7 @@ import { resolveAudioMode, SUPPORTED_AUDIO_MODES, DEFAULT_AUDIO_MODE } from './p
 import { FFmpegVideoProvider, generateSrtContent } from './providers/video.js';
 import { AIDanceMotionProvider } from './providers/dance_motion.js';
 import { NeuralDanceProvider, formatHumanReadableGpuError } from './providers/neural_dance.js';
-import { CharacterGeneratorProvider } from './providers/character_gen.js';
+import { CharacterGeneratorProvider, type EvaluationContext } from './providers/character_gen.js';
 import { ComfyUIAdapterError } from './providers/comfyui_adapter.js';
 import { ComfyUIImageJobService } from './providers/comfyui_image_job_service.js';
 import { listApprovedWorkflowTemplates } from './providers/comfyui_workflows.js';
@@ -340,7 +342,12 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
         negativePrompt: z.string().optional(),
         seed: z.number().int().optional(),
         referenceImage: z.string().optional(),
+        referenceCharacterId: z.number().int().positive().optional(),
+        ipAdapterScale: z.number().min(0).max(1).optional(),
         testMock: z.boolean().optional(),
+        evaluationOnly: z.boolean().optional(),
+        evaluationConfirmed: z.boolean().optional(),
+        evaluationPurpose: z.string().optional(),
       });
       const p = schema.safeParse(req.body);
       if (!p.success) return res.status(400).json({ error: p.error.errors[0].message });
@@ -348,6 +355,64 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
       const userId = uid(req);
       const brand = db.prepare('SELECT id FROM brands WHERE id=? AND ownerId=?').get(p.data.brandId, userId);
       if (!brand) return res.status(404).json({ error: 'Brand not found' });
+
+      let identityReferenceImagePath: string | undefined;
+      if (p.data.referenceCharacterId) {
+        const refChar = characterGen.getCharacterById(p.data.referenceCharacterId, userId);
+        if (!refChar) return res.status(404).json({ error: 'Reference character not found' });
+        const rawRef = String(refChar.referenceImage || '');
+        const rel = rawRef.startsWith('/api/media/')
+          ? rawRef.slice('/api/media/'.length)
+          : rawRef.startsWith('/storage/')
+          ? rawRef.slice('/storage/'.length)
+          : '';
+        const storageRoot = path.resolve('./data/storage');
+        const resolvedRef = rel ? path.resolve(storageRoot, rel) : '';
+        if (!resolvedRef || !resolvedRef.startsWith(storageRoot + path.sep) || !fs.existsSync(resolvedRef)) {
+          return res.status(400).json({ error: 'Reference character portrait image is missing on disk.' });
+        }
+        identityReferenceImagePath = resolvedRef;
+      }
+
+      let evaluationContext: EvaluationContext | undefined;
+      if (p.data.evaluationOnly) {
+        const authCtx = resolveSessionAuth(db, req);
+        if (!authCtx) return res.status(401).json({ error: 'not signed in' });
+        if (authCtx.role !== 'ROOT_ADMIN' && authCtx.role !== 'SYSTEM_ADMIN') {
+          recordRbacAudit(db, {
+            actorUserId: authCtx.userId,
+            actorRole: authCtx.role,
+            action: 'SDXL_EVALUATION_DENIED',
+            targetType: 'character_entity',
+            tenantId: authCtx.tenantId,
+            details: { reason: 'Non-admin attempted evaluationOnly character creation' },
+          });
+          return res.status(403).json({
+            error: 'forbidden: evaluation-only SDXL mode requires ROOT_ADMIN or SYSTEM_ADMIN',
+          });
+        }
+        if (p.data.evaluationConfirmed !== true || !p.data.evaluationPurpose || p.data.evaluationPurpose.trim().length < 10) {
+          return res.status(400).json({
+            error: 'evaluationOnly mode requires evaluationConfirmed=true and evaluationPurpose (>= 10 characters).',
+          });
+        }
+        evaluationContext = {
+          evaluationOnly: true,
+          confirmedByAdmin: true,
+          evaluationPurpose: p.data.evaluationPurpose.trim(),
+          actorUserId: authCtx.userId,
+          actorEmail: authCtx.email,
+          actorRole: authCtx.role,
+        };
+        recordRbacAudit(db, {
+          actorUserId: authCtx.userId,
+          actorRole: authCtx.role,
+          action: 'SDXL_EVALUATION_REQUESTED',
+          targetType: 'character_entity',
+          tenantId: authCtx.tenantId,
+          details: { name: p.data.name, evaluationPurpose: evaluationContext.evaluationPurpose },
+        });
+      }
 
       const entity = await characterGen.generateAndPersistCharacter({
         ownerId: userId,
@@ -364,11 +429,20 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
         negativePrompt: p.data.negativePrompt,
         seed: p.data.seed,
         referenceImage: p.data.referenceImage,
+        referenceCharacterId: p.data.referenceCharacterId,
+        identityReferenceImagePath,
+        ipAdapterScale: p.data.ipAdapterScale,
         testMock: p.data.testMock,
+        evaluationContext,
       });
 
       res.status(201).json({ ok: true, character: entity });
     } catch (err: any) {
+      if (err instanceof ResourceAdmissionError) {
+        const status =
+          err.code === 'TEMPORARY_RESOURCE_PRESSURE' ? 503 : err.code === 'LICENCE_RESTRICTED' ? 403 : 400;
+        return res.status(status).json({ error: err.message, code: err.code });
+      }
       res.status(500).json({ error: err.message || 'Failed to generate character entity' });
     }
   });
@@ -448,10 +522,74 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
         visualPrompt: z.string().optional(),
         negativePrompt: z.string().optional(),
         seed: z.number().int().optional(),
+        referenceCharacterId: z.number().int().positive().optional(),
+        ipAdapterScale: z.number().min(0).max(1).optional(),
         testMock: z.boolean().optional(),
+        evaluationOnly: z.boolean().optional(),
+        evaluationConfirmed: z.boolean().optional(),
+        evaluationPurpose: z.string().optional(),
       });
       const p = schema.safeParse(req.body);
       if (!p.success) return res.status(400).json({ error: p.error.errors[0].message });
+
+      let evaluationContext: EvaluationContext | undefined;
+      if (p.data.evaluationOnly) {
+        const authCtx = resolveSessionAuth(db, req);
+        if (!authCtx) return res.status(401).json({ error: 'not signed in' });
+        if (authCtx.role !== 'ROOT_ADMIN' && authCtx.role !== 'SYSTEM_ADMIN') {
+          recordRbacAudit(db, {
+            actorUserId: authCtx.userId,
+            actorRole: authCtx.role,
+            action: 'SDXL_EVALUATION_DENIED',
+            targetType: 'portrait_preview',
+            tenantId: authCtx.tenantId,
+            details: { reason: 'Non-admin attempted evaluationOnly portrait preview' },
+          });
+          return res.status(403).json({
+            error: 'forbidden: evaluation-only SDXL mode requires ROOT_ADMIN or SYSTEM_ADMIN',
+          });
+        }
+        if (p.data.evaluationConfirmed !== true || !p.data.evaluationPurpose || p.data.evaluationPurpose.trim().length < 10) {
+          return res.status(400).json({
+            error: 'evaluationOnly mode requires evaluationConfirmed=true and evaluationPurpose (>= 10 characters).',
+          });
+        }
+        evaluationContext = {
+          evaluationOnly: true,
+          confirmedByAdmin: true,
+          evaluationPurpose: p.data.evaluationPurpose.trim(),
+          actorUserId: authCtx.userId,
+          actorEmail: authCtx.email,
+          actorRole: authCtx.role,
+        };
+        recordRbacAudit(db, {
+          actorUserId: authCtx.userId,
+          actorRole: authCtx.role,
+          action: 'SDXL_EVALUATION_REQUESTED',
+          targetType: 'portrait_preview',
+          tenantId: authCtx.tenantId,
+          details: { name: p.data.name, evaluationPurpose: evaluationContext.evaluationPurpose },
+        });
+      }
+
+      const userId = uid(req);
+      let referenceImagePath: string | undefined;
+      if (p.data.referenceCharacterId) {
+        const refChar = characterGen.getCharacterById(p.data.referenceCharacterId, userId);
+        if (!refChar) return res.status(404).json({ error: 'Reference character not found' });
+        const rawRef = String(refChar.referenceImage || '');
+        const rel = rawRef.startsWith('/api/media/')
+          ? rawRef.slice('/api/media/'.length)
+          : rawRef.startsWith('/storage/')
+          ? rawRef.slice('/storage/'.length)
+          : '';
+        const storageRoot = path.resolve('./data/storage');
+        const resolvedRef = rel ? path.resolve(storageRoot, rel) : '';
+        if (!resolvedRef || !resolvedRef.startsWith(storageRoot + path.sep) || !fs.existsSync(resolvedRef)) {
+          return res.status(400).json({ error: 'Reference character portrait image is missing on disk.' });
+        }
+        referenceImagePath = resolvedRef;
+      }
 
       const preview = await characterGen.generatePortraitPreview({
         name: p.data.name,
@@ -462,7 +600,11 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
         visualPrompt: p.data.visualPrompt,
         negativePrompt: p.data.negativePrompt,
         seed: p.data.seed,
+        referenceCharacterId: p.data.referenceCharacterId,
+        referenceImagePath,
+        ipAdapterScale: p.data.ipAdapterScale,
         testMock: p.data.testMock,
+        evaluationContext,
       });
 
       res.json({
@@ -477,8 +619,15 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
         dimensions: preview.dimensions,
         pixelStats: preview.pixelStats,
         timings: preview.timings,
+        outputSha256: preview.outputSha256,
+        ...(preview.evaluationProvenance ? { evaluationProvenance: preview.evaluationProvenance } : {}),
       });
     } catch (err: any) {
+      if (err instanceof ResourceAdmissionError) {
+        const status =
+          err.code === 'TEMPORARY_RESOURCE_PRESSURE' ? 503 : err.code === 'LICENCE_RESTRICTED' ? 403 : 400;
+        return res.status(status).json({ error: err.message, code: err.code });
+      }
       res.status(500).json({ error: err.message || 'Failed to generate portrait preview' });
     }
   });
@@ -1721,6 +1870,43 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
       const item = db.prepare('SELECT * FROM content_items WHERE id=? AND ownerId=?').get(id, userId) as any;
       if (!item) return res.status(404).json({ error: 'Content item not found' });
 
+      const evalCharsSchedule = db
+        .prepare(
+          `SELECT id, referenceImage FROM characters
+           WHERE ownerId=? AND (json_extract(metadata, '$.evaluationOnly') = 1 OR json_extract(generationParameters, '$.evaluationOnly') = 1)`
+        )
+        .all(userId) as any[];
+      const scheduleAssets = db.prepare('SELECT * FROM assets WHERE contentItemId=?').all(id) as any[];
+      const referencesEvalSchedule =
+        evalCharsSchedule.length > 0 &&
+        (scheduleAssets.some((a) => {
+          const ref = String(a.filePath || a.url || '');
+          return evalCharsSchedule.some((c) => {
+            const cName = String(c.referenceImage || '').split('/').pop();
+            return cName && ref.includes(cName);
+          });
+        }) ||
+          evalCharsSchedule.some((c) =>
+            Boolean(db.prepare('SELECT 1 FROM projects WHERE ownerId=? AND brandId=? AND characterId=?').get(userId, item.brandId, c.id))
+          ));
+      if (referencesEvalSchedule) {
+        const authCtx = resolveSessionAuth(db, req);
+        if (authCtx) {
+          recordRbacAudit(db, {
+            actorUserId: authCtx.userId,
+            actorRole: authCtx.role,
+            action: 'SDXL_EVALUATION_PUBLISH_BLOCKED',
+            targetType: 'content_item',
+            targetId: id,
+            tenantId: authCtx.tenantId,
+            details: { endpoint: 'schedule' },
+          });
+        }
+        return res.status(403).json({
+          error: 'EVALUATION_ONLY_NOT_PUBLISHABLE: Evaluation-only assets cannot be scheduled for commercial publication.',
+        });
+      }
+
       const brand = getBrandContext(item.brandId, userId);
       const script = db.prepare('SELECT * FROM scripts WHERE contentItemId=?').get(id) as any;
       if (!script) return res.status(400).json({ error: 'Script missing' });
@@ -1765,11 +1951,48 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
       const item = db.prepare('SELECT * FROM content_items WHERE id=? AND ownerId=?').get(id, userId) as any;
       if (!item) return res.status(404).json({ error: 'Content item not found' });
 
+      // Block publishing approval if any linked asset or brand character is evaluation-only
+      const assets = db.prepare('SELECT * FROM assets WHERE contentItemId=?').all(id) as any[];
+      const evalChars = db
+        .prepare(
+          `SELECT id, name, referenceImage, metadata, generationParameters FROM characters
+           WHERE ownerId=? AND (json_extract(metadata, '$.evaluationOnly') = 1 OR json_extract(generationParameters, '$.evaluationOnly') = 1)`
+        )
+        .all(userId) as any[];
+      const referencesEvalAsset =
+        evalChars.length > 0 &&
+        (assets.some((a) => {
+          const ref = String(a.filePath || a.url || '');
+          return evalChars.some((c) => {
+            const cName = String(c.referenceImage || '').split('/').pop();
+            return cName && ref.includes(cName);
+          });
+        }) ||
+          evalChars.some((c) =>
+            Boolean(db.prepare('SELECT 1 FROM projects WHERE ownerId=? AND brandId=? AND characterId=?').get(userId, item.brandId, c.id))
+          ));
+      if (referencesEvalAsset) {
+        const authCtx = resolveSessionAuth(db, req);
+        if (authCtx) {
+          recordRbacAudit(db, {
+            actorUserId: authCtx.userId,
+            actorRole: authCtx.role,
+            action: 'SDXL_EVALUATION_PUBLISH_BLOCKED',
+            targetType: 'content_item',
+            targetId: id,
+            tenantId: authCtx.tenantId,
+            details: { endpoint: 'approve' },
+          });
+        }
+        return res.status(403).json({
+          error: 'EVALUATION_ONLY_NOT_PUBLISHABLE: Evaluation-only assets cannot be approved for commercial publication.',
+        });
+      }
+
       // Run quality gate verification before approving
       const brand = getBrandContext(item.brandId, userId);
       const script = db.prepare('SELECT * FROM scripts WHERE contentItemId=?').get(id) as any;
       const scenes = script ? db.prepare('SELECT * FROM scenes WHERE scriptId=? ORDER BY sceneOrder ASC').all(script.id) as any[] : [];
-      const assets = db.prepare('SELECT * FROM assets WHERE contentItemId=?').all(id) as any[];
       const history = db.prepare('SELECT title, premise FROM originality_fingerprints WHERE brandId=? AND contentItemId!=?').all(item.brandId, id) as any[];
 
       if (script && scenes.length > 0) {
@@ -1852,6 +2075,43 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
       const item = db.prepare('SELECT * FROM content_items WHERE id=? AND ownerId=?').get(id, userId) as any;
       if (!item) return res.status(404).json({ error: 'Content item not found' });
 
+      const evalCharsSchedule = db
+        .prepare(
+          `SELECT id, referenceImage FROM characters
+           WHERE ownerId=? AND (json_extract(metadata, '$.evaluationOnly') = 1 OR json_extract(generationParameters, '$.evaluationOnly') = 1)`
+        )
+        .all(userId) as any[];
+      const scheduleAssets = db.prepare('SELECT * FROM assets WHERE contentItemId=?').all(id) as any[];
+      const referencesEvalSchedule =
+        evalCharsSchedule.length > 0 &&
+        (scheduleAssets.some((a) => {
+          const ref = String(a.filePath || a.url || '');
+          return evalCharsSchedule.some((c) => {
+            const cName = String(c.referenceImage || '').split('/').pop();
+            return cName && ref.includes(cName);
+          });
+        }) ||
+          evalCharsSchedule.some((c) =>
+            Boolean(db.prepare('SELECT 1 FROM projects WHERE ownerId=? AND brandId=? AND characterId=?').get(userId, item.brandId, c.id))
+          ));
+      if (referencesEvalSchedule) {
+        const authCtx = resolveSessionAuth(db, req);
+        if (authCtx) {
+          recordRbacAudit(db, {
+            actorUserId: authCtx.userId,
+            actorRole: authCtx.role,
+            action: 'SDXL_EVALUATION_PUBLISH_BLOCKED',
+            targetType: 'content_item',
+            targetId: id,
+            tenantId: authCtx.tenantId,
+            details: { endpoint: 'schedule' },
+          });
+        }
+        return res.status(403).json({
+          error: 'EVALUATION_ONLY_NOT_PUBLISHABLE: Evaluation-only assets cannot be scheduled for commercial publication.',
+        });
+      }
+
       const brand = getBrandContext(item.brandId, userId);
       const script = db.prepare('SELECT * FROM scripts WHERE contentItemId=?').get(id) as any;
       if (!script) return res.status(400).json({ error: 'Script missing' });
@@ -1884,6 +2144,43 @@ export function createContentEngineRouter(db: DB, providers?: { llm?: LLMProvide
 
       const item = db.prepare('SELECT * FROM content_items WHERE id=? AND ownerId=?').get(id, userId) as any;
       if (!item) return res.status(404).json({ error: 'Content item not found' });
+
+      const evalCharsSchedule = db
+        .prepare(
+          `SELECT id, referenceImage FROM characters
+           WHERE ownerId=? AND (json_extract(metadata, '$.evaluationOnly') = 1 OR json_extract(generationParameters, '$.evaluationOnly') = 1)`
+        )
+        .all(userId) as any[];
+      const scheduleAssets = db.prepare('SELECT * FROM assets WHERE contentItemId=?').all(id) as any[];
+      const referencesEvalSchedule =
+        evalCharsSchedule.length > 0 &&
+        (scheduleAssets.some((a) => {
+          const ref = String(a.filePath || a.url || '');
+          return evalCharsSchedule.some((c) => {
+            const cName = String(c.referenceImage || '').split('/').pop();
+            return cName && ref.includes(cName);
+          });
+        }) ||
+          evalCharsSchedule.some((c) =>
+            Boolean(db.prepare('SELECT 1 FROM projects WHERE ownerId=? AND brandId=? AND characterId=?').get(userId, item.brandId, c.id))
+          ));
+      if (referencesEvalSchedule) {
+        const authCtx = resolveSessionAuth(db, req);
+        if (authCtx) {
+          recordRbacAudit(db, {
+            actorUserId: authCtx.userId,
+            actorRole: authCtx.role,
+            action: 'SDXL_EVALUATION_PUBLISH_BLOCKED',
+            targetType: 'content_item',
+            targetId: id,
+            tenantId: authCtx.tenantId,
+            details: { endpoint: 'schedule' },
+          });
+        }
+        return res.status(403).json({
+          error: 'EVALUATION_ONLY_NOT_PUBLISHABLE: Evaluation-only assets cannot be scheduled for commercial publication.',
+        });
+      }
 
       const brand = getBrandContext(item.brandId, userId);
       const script = db.prepare('SELECT * FROM scripts WHERE contentItemId=?').get(id) as any;

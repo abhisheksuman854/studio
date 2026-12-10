@@ -48,6 +48,13 @@ export const WORKLOAD_PROFILES: Record<string, WorkloadProfile> = {
     estimatedPeakRamMB: 6144,
     estimatedDiskMB: 512,
   },
+  SDXL_IPADAPTER: {
+    id: 'SDXL_IPADAPTER',
+    resourceType: 'SDXL',
+    minTotalRamMB: 12288,
+    estimatedPeakRamMB: 6144,
+    estimatedDiskMB: 512,
+  },
   MOTION_2D: {
     id: 'MOTION_2D',
     resourceType: 'CPU_VIDEO_RENDER',

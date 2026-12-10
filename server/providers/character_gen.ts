@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +13,12 @@ import {
   ResourceAdmissionError,
   type AdmissionHostMetrics,
 } from '../runtime/resource_admission.js';
-import { verifySdxlBundle, type SdxlBundleVerification } from '../runtime/model_manifest.js';
+import {
+  verifySdxlBundle,
+  verifyIpAdapterBundle,
+  type SdxlBundleVerification,
+  type IpAdapterBundleVerification,
+} from '../runtime/model_manifest.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -38,6 +44,54 @@ export interface CharacterEntity {
   updatedAt?: string;
 }
 
+export const EVALUATION_ONLY_NOTICE =
+  'EVALUATION ONLY — CreativeML Open RAIL++-M — NOT APPROVED FOR COMMERCIAL DISTRIBUTION.';
+
+export interface EvaluationContext {
+  evaluationOnly: boolean;
+  confirmedByAdmin: boolean;
+  evaluationPurpose: string;
+  actorUserId: number;
+  actorEmail: string;
+  actorRole: 'ROOT_ADMIN' | 'SYSTEM_ADMIN';
+}
+
+export interface EvaluationProvenanceRecord {
+  evaluationOnly: true;
+  commercialCleared: false;
+  commercialReviewStatus: 'REVIEW_REQUIRED';
+  evaluationNotice: string;
+  modelRepository: string;
+  modelRevisions: {
+    sdxlBase: string | null;
+    sdxlLightning: string | null;
+  };
+  modelLicenceIdentifier: string;
+  generatedAt: string;
+  prompt: string;
+  negativePrompt: string;
+  seed: number;
+  steps: number;
+  width: number;
+  height: number;
+  outputSha256: string;
+  responsibleAdmin: {
+    userId: number;
+    email: string;
+    role: 'ROOT_ADMIN' | 'SYSTEM_ADMIN';
+  };
+  evaluationPurpose: string;
+  conditioningMethod?: 'TEXT_TO_IMAGE' | 'IP_ADAPTER_PLUS_FACE_SDXL_VIT_H';
+  referenceCharacterId?: number;
+  referenceImageSha256?: string;
+  adapterRepository?: string;
+  adapterRevision?: string | null;
+  adapterSha256?: string | null;
+  imageEncoderRevision?: string | null;
+  imageEncoderSha256?: string | null;
+  ipAdapterScale?: number;
+}
+
 export interface CharacterGenerateOptions {
   ownerId: number;
   brandId: number;
@@ -53,9 +107,13 @@ export interface CharacterGenerateOptions {
   negativePrompt?: string;
   seed?: number;
   referenceImage?: string;
+  referenceCharacterId?: number;
+  identityReferenceImagePath?: string;
+  ipAdapterScale?: number;
   aiWorkerUrl?: string;
   apiKey?: string;
   testMock?: boolean;
+  evaluationContext?: EvaluationContext;
 }
 
 export interface PortraitPreviewOptions {
@@ -68,6 +126,10 @@ export interface PortraitPreviewOptions {
   negativePrompt?: string;
   seed?: number;
   testMock?: boolean;
+  referenceCharacterId?: number;
+  referenceImagePath?: string;
+  ipAdapterScale?: number;
+  evaluationContext?: EvaluationContext;
 }
 
 export interface PortraitPreviewResult {
@@ -82,6 +144,8 @@ export interface PortraitPreviewResult {
   dimensions: [number, number];
   timings?: Record<string, number>;
   pixelStats?: Record<string, any>;
+  outputSha256?: string;
+  evaluationProvenance?: EvaluationProvenanceRecord;
 }
 
 export function extractIdentityTokens(appearance: string, costume: string): string[] {
@@ -131,30 +195,39 @@ async function executeLocalSDXL(params: {
   width?: number;
   height?: number;
   steps?: number;
+  referenceImagePath?: string;
+  ipAdapterScale?: number;
 }): Promise<{ ok: boolean; metadata?: any; error?: string }> {
   const scriptPath = path.resolve('./server/scripts/generate_sdxl_character.py');
   const cacheDir = process.env.AURAVO_MODEL_CACHE || path.join(os.homedir(), '.local', 'share', 'auravo', 'models', 'phase2b', 'cache');
-  const pyRes = await resolvePythonRuntime({ requiredModules: ['torch', 'diffusers', 'PIL'], probeGpu: true });
+  const requiredMods = params.referenceImagePath ? ['torch', 'diffusers', 'transformers', 'PIL'] : ['torch', 'diffusers', 'PIL'];
+  const pyRes = await resolvePythonRuntime({ requiredModules: requiredMods, probeGpu: true });
   const pythonBin = pyRes.executablePath;
 
   if (!pyRes.available || !pythonBin || !fs.existsSync(scriptPath)) {
     return { ok: false, error: pyRes.diagnosticReason || 'Local Python SDXL runtime or generator script not available.' };
   }
 
+  const cliArgs = [
+    scriptPath,
+    '--prompt', params.prompt,
+    '--negative-prompt', params.negativePrompt,
+    '--output-path', params.outputPath,
+    '--seed', String(params.seed),
+    '--width', String(params.width || 1024),
+    '--height', String(params.height || 1024),
+    '--steps', String(params.steps || 4),
+    '--cache-dir', cacheDir,
+  ];
+  if (params.referenceImagePath) {
+    cliArgs.push('--reference-image', params.referenceImagePath);
+    cliArgs.push('--ip-adapter-scale', String(params.ipAdapterScale ?? 0.6));
+  }
+
   try {
     const { stdout, stderr } = await execFileAsync(
       pythonBin,
-      [
-        scriptPath,
-        '--prompt', params.prompt,
-        '--negative-prompt', params.negativePrompt,
-        '--output-path', params.outputPath,
-        '--seed', String(params.seed),
-        '--width', String(params.width || 1024),
-        '--height', String(params.height || 1024),
-        '--steps', String(params.steps || 4),
-        '--cache-dir', cacheDir,
-      ],
+      cliArgs,
       {
         env: {
           ...process.env,
@@ -162,7 +235,7 @@ async function executeLocalSDXL(params: {
           HF_HUB_DISABLE_XET: '1',
           HF_HUB_OFFLINE: '1',
         },
-        timeout: 180000,
+        timeout: 240000,
         maxBuffer: 10 * 1024 * 1024,
       }
     );
@@ -206,27 +279,49 @@ function generateTestMockImage(targetFilePath: string, name: string): void {
   fs.writeFileSync(targetFilePath, resvg.render().asPng());
 }
 
+function validateReferenceImageFile(filePath: string): { sha256: string } {
+  if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    throw new ResourceAdmissionError('RUNTIME_EXECUTION_FAILURE', `Reference portrait file not found: ${filePath}`, false);
+  }
+  const buf = fs.readFileSync(filePath);
+  if (buf.byteLength < 64) {
+    throw new ResourceAdmissionError('RUNTIME_EXECUTION_FAILURE', 'Reference portrait file is empty or too small.', false);
+  }
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (!isPng && !isJpeg) {
+    throw new ResourceAdmissionError('RUNTIME_EXECUTION_FAILURE', 'Reference portrait must be a valid PNG or JPEG image.', false);
+  }
+  return { sha256: crypto.createHash('sha256').update(buf).digest('hex') };
+}
+
 export class CharacterGeneratorProvider {
   private db: DB;
   private coordinator?: any;
   private verifySdxlFn: () => Promise<SdxlBundleVerification>;
+  private verifyIpAdapterFn: () => Promise<IpAdapterBundleVerification>;
   private hostMetrics?: AdmissionHostMetrics;
   private executeSdxlFn: typeof executeLocalSDXL;
+  private admissionTimeoutMs?: number;
 
   constructor(
     db: DB,
     coordinator?: any,
     options?: {
       verifySdxlFn?: () => Promise<SdxlBundleVerification>;
+      verifyIpAdapterFn?: () => Promise<IpAdapterBundleVerification>;
       hostMetrics?: AdmissionHostMetrics;
       executeSdxlFn?: typeof executeLocalSDXL;
+      admissionTimeoutMs?: number;
     },
   ) {
     this.db = db;
     this.coordinator = coordinator;
     this.verifySdxlFn = options?.verifySdxlFn ?? (() => verifySdxlBundle());
+    this.verifyIpAdapterFn = options?.verifyIpAdapterFn ?? (() => verifyIpAdapterBundle());
     this.hostMetrics = options?.hostMetrics;
     this.executeSdxlFn = options?.executeSdxlFn ?? executeLocalSDXL;
+    this.admissionTimeoutMs = options?.admissionTimeoutMs;
   }
 
   private async runLocalSdxlWithAdmission(params: {
@@ -238,7 +333,17 @@ export class CharacterGeneratorProvider {
     height?: number;
     steps?: number;
     ownerId: string;
-  }) {
+    referenceImagePath?: string;
+    ipAdapterScale?: number;
+    evaluationContext?: EvaluationContext;
+  }): Promise<{
+    ok: boolean;
+    metadata?: any;
+    error?: string;
+    verification: SdxlBundleVerification;
+    ipAdapterVerification?: IpAdapterBundleVerification;
+    referenceImageSha256?: string;
+  }> {
     const verification = await this.verifySdxlFn();
     if (!verification.manifestLoaded || verification.fileStatus !== 'PRESENT') {
       throw new ResourceAdmissionError(
@@ -254,7 +359,59 @@ export class CharacterGeneratorProvider {
         false,
       );
     }
-    if (
+
+    let ipAdapterVerification: IpAdapterBundleVerification | undefined;
+    let referenceImageSha256: string | undefined;
+    if (params.referenceImagePath) {
+      referenceImageSha256 = validateReferenceImageFile(params.referenceImagePath).sha256;
+      ipAdapterVerification = await this.verifyIpAdapterFn();
+      if (!ipAdapterVerification.manifestLoaded || ipAdapterVerification.fileStatus !== 'PRESENT') {
+        throw new ResourceAdmissionError(
+          'MISSING_MODEL',
+          ipAdapterVerification.failureReasons[0] || 'IP-Adapter Plus Face weights or image encoder are missing.',
+          false,
+        );
+      }
+      if (
+        ipAdapterVerification.hashStatus !== 'VERIFIED' ||
+        ipAdapterVerification.provenanceStatus !== 'VERIFIED' ||
+        !ipAdapterVerification.allProvenanceCleared
+      ) {
+        throw new ResourceAdmissionError(
+          'UNVERIFIED_PROVENANCE',
+          ipAdapterVerification.failureReasons[0] || 'IP-Adapter Plus Face or image encoder provenance is unverified.',
+          false,
+        );
+      }
+    }
+
+    const evalCtx = params.evaluationContext;
+    if (evalCtx?.evaluationOnly) {
+      if (evalCtx.actorRole !== 'ROOT_ADMIN' && evalCtx.actorRole !== 'SYSTEM_ADMIN') {
+        throw new ResourceAdmissionError(
+          'LICENCE_RESTRICTED',
+          'Evaluation-only SDXL mode is restricted to ROOT_ADMIN or SYSTEM_ADMIN.',
+          false,
+        );
+      }
+      if (!evalCtx.confirmedByAdmin || evalCtx.evaluationPurpose.trim().length < 10) {
+        throw new ResourceAdmissionError(
+          'LICENCE_RESTRICTED',
+          'Evaluation-only SDXL mode requires explicit admin confirmation and a documented purpose (>= 10 chars).',
+          false,
+        );
+      }
+      if (
+        verification.licenceStatus === 'UNVERIFIED' ||
+        verification.commercialReviewStatus === 'RESTRICTED'
+      ) {
+        throw new ResourceAdmissionError(
+          'LICENCE_RESTRICTED',
+          verification.failureReasons[0] || 'Model licence cannot be used even in internal evaluation mode.',
+          false,
+        );
+      }
+    } else if (
       verification.licenceStatus !== 'VERIFIED' ||
       !verification.commercialCleared ||
       verification.commercialReviewStatus !== 'CLEARED'
@@ -266,13 +423,73 @@ export class CharacterGeneratorProvider {
       );
     }
 
-    return withResourceAdmission(
+    const workloadProfile = params.referenceImagePath ? WORKLOAD_PROFILES.SDXL_IPADAPTER : WORKLOAD_PROFILES.SDXL;
+    const execResult = await withResourceAdmission(
       this.coordinator,
-      WORKLOAD_PROFILES.SDXL,
+      workloadProfile,
       params.ownerId,
       () => this.executeSdxlFn(params),
-      { enforceHeadroom: true, hostMetrics: this.hostMetrics },
+      { enforceHeadroom: true, hostMetrics: this.hostMetrics, timeoutMs: this.admissionTimeoutMs },
     );
+    return { ...execResult, verification, ipAdapterVerification, referenceImageSha256 };
+  }
+
+  private buildEvaluationProvenance(
+    evalCtx: EvaluationContext,
+    verification: SdxlBundleVerification,
+    params: {
+      prompt: string;
+      negativePrompt: string;
+      seed: number;
+      width: number;
+      height: number;
+      steps: number;
+      outputSha256: string;
+      referenceCharacterId?: number;
+      referenceImageSha256?: string;
+      ipAdapterVerification?: IpAdapterBundleVerification;
+      ipAdapterScale?: number;
+    }
+  ): EvaluationProvenanceRecord {
+    return {
+      evaluationOnly: true,
+      commercialCleared: false,
+      commercialReviewStatus: 'REVIEW_REQUIRED',
+      evaluationNotice: EVALUATION_ONLY_NOTICE,
+      modelRepository: `${verification.sdxlBase.upstreamRepo} + ${verification.sdxlLightning.upstreamRepo}`,
+      modelRevisions: {
+        sdxlBase: verification.sdxlBase.detectedRevision,
+        sdxlLightning: verification.sdxlLightning.detectedRevision,
+      },
+      modelLicenceIdentifier: verification.licenceIdentifier || 'CreativeML Open RAIL++-M',
+      generatedAt: new Date().toISOString(),
+      prompt: params.prompt,
+      negativePrompt: params.negativePrompt,
+      seed: params.seed,
+      steps: params.steps,
+      width: params.width,
+      height: params.height,
+      outputSha256: params.outputSha256,
+      responsibleAdmin: {
+        userId: evalCtx.actorUserId,
+        email: evalCtx.actorEmail,
+        role: evalCtx.actorRole,
+      },
+      evaluationPurpose: evalCtx.evaluationPurpose.trim(),
+      ...(params.ipAdapterVerification
+        ? {
+            conditioningMethod: 'IP_ADAPTER_PLUS_FACE_SDXL_VIT_H' as const,
+            referenceCharacterId: params.referenceCharacterId,
+            referenceImageSha256: params.referenceImageSha256,
+            adapterRepository: params.ipAdapterVerification.ipAdapter.upstreamRepo,
+            adapterRevision: params.ipAdapterVerification.ipAdapter.detectedRevision,
+            adapterSha256: params.ipAdapterVerification.adapterSha256,
+            imageEncoderRevision: params.ipAdapterVerification.ipAdapter.detectedRevision,
+            imageEncoderSha256: params.ipAdapterVerification.imageEncoderSha256,
+            ipAdapterScale: params.ipAdapterScale ?? 0.6,
+          }
+        : { conditioningMethod: 'TEXT_TO_IMAGE' as const }),
+    };
   }
 
   public extractIdentityTokens(appearance: string, costume: string): string[] {
@@ -308,6 +525,7 @@ export class CharacterGeneratorProvider {
     let modelUsed = 'SDXL_LIGHTNING_LOCAL_MPS_CPU_VAE';
     let timings: Record<string, number> = {};
     let pixelStats: Record<string, any> = {};
+    let evaluationProvenance: EvaluationProvenanceRecord | undefined;
 
     if (!isTestMode) {
       const result = await this.runLocalSdxlWithAdmission({
@@ -319,6 +537,9 @@ export class CharacterGeneratorProvider {
         height: 1024,
         steps: 4,
         ownerId: `char_preview_${previewTimestamp}`,
+        referenceImagePath: options.referenceImagePath,
+        ipAdapterScale: options.ipAdapterScale,
+        evaluationContext: options.evaluationContext,
       });
 
       if (!result.ok) {
@@ -327,6 +548,25 @@ export class CharacterGeneratorProvider {
 
       timings = result.metadata?.timings || {};
       pixelStats = result.metadata?.pixel_stats || {};
+      const outputSha256 = crypto.createHash('sha256').update(fs.readFileSync(targetFilePath)).digest('hex');
+      if (options.evaluationContext?.evaluationOnly) {
+        modelUsed = result.ipAdapterVerification
+          ? 'SDXL_LIGHTNING_IP_ADAPTER_PLUS_FACE_EVALUATION_ONLY'
+          : 'SDXL_LIGHTNING_LOCAL_EVALUATION_ONLY';
+        evaluationProvenance = this.buildEvaluationProvenance(options.evaluationContext, result.verification, {
+          prompt: visualPrompt,
+          negativePrompt,
+          seed,
+          width: 1024,
+          height: 1024,
+          steps: 4,
+          outputSha256,
+          referenceCharacterId: options.referenceCharacterId,
+          referenceImageSha256: result.referenceImageSha256,
+          ipAdapterVerification: result.ipAdapterVerification,
+          ipAdapterScale: options.ipAdapterScale,
+        });
+      }
     } else {
       modelUsed = 'SDXL_LIGHTNING_TEST_MOCK';
       generateTestMockImage(targetFilePath, options.name);
@@ -334,7 +574,9 @@ export class CharacterGeneratorProvider {
       timings = { denoise_seconds: 0.1, vae_seconds: 0.1, total_seconds: 0.2 };
     }
 
-    const fileSize = fs.statSync(targetFilePath).size;
+    const fileBuf = fs.readFileSync(targetFilePath);
+    const fileSize = fileBuf.byteLength;
+    const outputSha256 = crypto.createHash('sha256').update(fileBuf).digest('hex');
 
     return {
       previewImageUrl: publicUrl,
@@ -348,6 +590,8 @@ export class CharacterGeneratorProvider {
       dimensions: [1024, 1024],
       timings,
       pixelStats,
+      outputSha256,
+      ...(evaluationProvenance ? { evaluationProvenance } : {}),
     };
   }
 
@@ -385,6 +629,7 @@ export class CharacterGeneratorProvider {
     };
 
     let generatedSuccessfully = false;
+    let evaluationProvenance: EvaluationProvenanceRecord | undefined;
 
     // If an existing valid reference image was passed from a preview, reuse it
     if (options.referenceImage) {
@@ -400,6 +645,32 @@ export class CharacterGeneratorProvider {
       if (refPath && fs.existsSync(refPath)) {
         fs.copyFileSync(refPath, targetFilePath);
         generatedSuccessfully = true;
+        if (options.evaluationContext?.evaluationOnly) {
+          const verification = await this.verifySdxlFn();
+          const outputSha256 = crypto.createHash('sha256').update(fs.readFileSync(targetFilePath)).digest('hex');
+          let ipAdapterVerification: IpAdapterBundleVerification | undefined;
+          let referenceImageSha256: string | undefined;
+          if (options.identityReferenceImagePath && fs.existsSync(options.identityReferenceImagePath)) {
+            ipAdapterVerification = await this.verifyIpAdapterFn();
+            referenceImageSha256 = validateReferenceImageFile(options.identityReferenceImagePath).sha256;
+            generationModel = 'SDXL_LIGHTNING_IP_ADAPTER_PLUS_FACE_EVALUATION_ONLY';
+          } else {
+            generationModel = 'SDXL_LIGHTNING_LOCAL_EVALUATION_ONLY';
+          }
+          evaluationProvenance = this.buildEvaluationProvenance(options.evaluationContext, verification, {
+            prompt: visualPrompt,
+            negativePrompt,
+            seed,
+            width: 1024,
+            height: 1024,
+            steps: 4,
+            outputSha256,
+            referenceCharacterId: options.referenceCharacterId,
+            referenceImageSha256,
+            ipAdapterVerification,
+            ipAdapterScale: options.ipAdapterScale,
+          });
+        }
       }
     }
 
@@ -408,7 +679,17 @@ export class CharacterGeneratorProvider {
     if (!generatedSuccessfully) {
       if (!isTestMode) {
         // Attempt local SDXL generation with unified admission; fall back cleanly on admission/model failure
-        let result: { ok: boolean; metadata?: any; error?: string } = { ok: false, error: 'SDXL unavailable' };
+        let result: {
+          ok: boolean;
+          metadata?: any;
+          error?: string;
+          verification?: SdxlBundleVerification;
+          ipAdapterVerification?: IpAdapterBundleVerification;
+          referenceImageSha256?: string;
+        } = {
+          ok: false,
+          error: 'SDXL unavailable',
+        };
         try {
           result = await this.runLocalSdxlWithAdmission({
             prompt: visualPrompt,
@@ -419,6 +700,9 @@ export class CharacterGeneratorProvider {
             height: 1024,
             steps: 4,
             ownerId: `char_persist_${options.ownerId}_${charTimestamp}`,
+            referenceImagePath: options.identityReferenceImagePath,
+            ipAdapterScale: options.ipAdapterScale,
+            evaluationContext: options.evaluationContext,
           });
         } catch (err: any) {
           if (err instanceof ResourceAdmissionError) {
@@ -432,7 +716,26 @@ export class CharacterGeneratorProvider {
           generatedSuccessfully = true;
           generationParams.timings = result.metadata?.timings;
           generationParams.pixelStats = result.metadata?.pixel_stats;
-          generationParams.sha256 = result.metadata?.sha256;
+          const outputSha256 = crypto.createHash('sha256').update(fs.readFileSync(targetFilePath)).digest('hex');
+          generationParams.sha256 = result.metadata?.sha256 || outputSha256;
+          if (options.evaluationContext?.evaluationOnly && result.verification) {
+            generationModel = result.ipAdapterVerification
+              ? 'SDXL_LIGHTNING_IP_ADAPTER_PLUS_FACE_EVALUATION_ONLY'
+              : 'SDXL_LIGHTNING_LOCAL_EVALUATION_ONLY';
+            evaluationProvenance = this.buildEvaluationProvenance(options.evaluationContext, result.verification, {
+              prompt: visualPrompt,
+              negativePrompt,
+              seed,
+              width: 1024,
+              height: 1024,
+              steps: 4,
+              outputSha256,
+              referenceCharacterId: options.referenceCharacterId,
+              referenceImageSha256: result.referenceImageSha256,
+              ipAdapterVerification: result.ipAdapterVerification,
+              ipAdapterScale: options.ipAdapterScale,
+            });
+          }
         } else {
           // If remote Colab worker is specified, try fallback
           const workerUrl = options.aiWorkerUrl || process.env.NEURAL_DANCE_GPU_URL;
@@ -473,6 +776,13 @@ export class CharacterGeneratorProvider {
       }
     }
 
+    if (evaluationProvenance) {
+      generationParams.evaluationOnly = true;
+      generationParams.commercialCleared = false;
+      generationParams.evaluationNotice = EVALUATION_ONLY_NOTICE;
+      generationParams.evaluationProvenance = evaluationProvenance;
+    }
+
     // Persist Character Entity into SQLite
     const row = this.db.prepare(`
       INSERT INTO characters (
@@ -496,7 +806,11 @@ export class CharacterGeneratorProvider {
       generationModel,
       JSON.stringify(generationParams),
       JSON.stringify(identityTokens),
-      JSON.stringify({ region: options.region, modelType: generationModel })
+      JSON.stringify({
+        region: options.region,
+        modelType: generationModel,
+        ...(evaluationProvenance ? evaluationProvenance : {}),
+      })
     );
 
     return this.getCharacterById(Number(row.lastInsertRowid), options.ownerId)!;

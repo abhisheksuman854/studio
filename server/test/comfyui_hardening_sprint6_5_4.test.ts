@@ -263,6 +263,7 @@ test('Sprint 6.5.4: Durable SQLite persistence, interrupted-job recovery, and du
       adapter: new ComfyUIAdapter({ transport }),
       storageDir: tmpStorage,
       pollIntervalMs: 10,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
 
     // Interrupted job must be FAILED (INTERRUPTED_BY_RESTART), never COMPLETED, and never auto-resubmitted
@@ -315,6 +316,7 @@ test('Sprint 6.5.4: Real cancellation semantics (before submission, after submis
       coordinator: coord1,
       storageDir: tmpStorage,
       pollIntervalMs: 20,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const j1 = s1.enqueueJob(u1, { prompt: 'Cancel before submit' });
     const c1 = await s1.cancelJob(j1.jobId, u1);
@@ -334,6 +336,7 @@ test('Sprint 6.5.4: Real cancellation semantics (before submission, after submis
       coordinator: coord2,
       storageDir: tmpStorage,
       pollIntervalMs: 15,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const j2 = s2.enqueueJob(u1, { prompt: 'Cancel after submit' });
     for (let i = 0; i < 40; i++) {
@@ -358,6 +361,7 @@ test('Sprint 6.5.4: Real cancellation semantics (before submission, after submis
       coordinator: coord3,
       storageDir: tmpStorage,
       pollIntervalMs: 15,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const j3 = s3.enqueueJob(u1, { prompt: 'Cancel with failed interrupt' });
     for (let i = 0; i < 40; i++) {
@@ -378,6 +382,7 @@ test('Sprint 6.5.4: Real cancellation semantics (before submission, after submis
       adapter: new ComfyUIAdapter({ transport: t4 }),
       storageDir: tmpStorage,
       pollIntervalMs: 10,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const j4 = s4.enqueueJob(u1, { prompt: 'Already done' });
     await s4.waitForJob(j4.jobId);
@@ -439,6 +444,7 @@ test('Sprint 6.5.4: Workflow graph slot validation, unauthorized model refs, and
       adapter: new ComfyUIAdapter({ transport: tBad }),
       storageDir: tmpStorage,
       pollIntervalMs: 10,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const j = svc.enqueueJob(1, { prompt: 'Bad image test' });
     const res = await svc.waitForJob(j.jobId);

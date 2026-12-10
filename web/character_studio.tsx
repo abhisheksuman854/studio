@@ -195,6 +195,15 @@ export function CharactersStudio({
   const [cancellingComfyJob, setCancellingComfyJob] = useState(false);
   const [savingChar, setSavingChar] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [authRole, setAuthRole] = useState<string | null>(null);
+  const [evalConfirmed, setEvalConfirmed] = useState(false);
+  const [evalPurpose, setEvalPurpose] = useState('Internal developer SDXL portrait quality & anatomy evaluation');
+
+  useEffect(() => {
+    api('GET', '/auth/me')
+      .then((me: any) => setAuthRole(me?.role || null))
+      .catch(() => setAuthRole(null));
+  }, []);
 
   useEffect(() => {
     if (brands.length > 0 && !selectedBrandId) {
@@ -317,6 +326,48 @@ export function CharactersStudio({
       setStatusBanner({ type: 'success', text: `Preview generated for "${name.trim()}" (Seed: ${res.seed}).` });
     } catch (err: any) {
       setPreviewError(err?.message || 'Portrait preview failed.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleGenerateEvaluationPreview = async () => {
+    if (!name.trim()) {
+      setPreviewError('Please enter a character name before generating an evaluation preview.');
+      return;
+    }
+    if (!evalConfirmed || evalPurpose.trim().length < 10) {
+      setPreviewError('Evaluation mode requires explicit admin confirmation and a purpose (>= 10 characters).');
+      return;
+    }
+    setPreviewLoading(true);
+    setPreviewError(null);
+    setStatusBanner(null);
+    try {
+      const promptText = naturalDescription.trim()
+        ? `${naturalDescription.trim()}, ${visualPrompt}`
+        : `Portrait of ${name.trim()}, ${appearance}, wearing ${clothingStyle}. ${visualPrompt}`;
+      const res = await api('POST', '/characters/preview-portrait', {
+        name: name.trim(),
+        role,
+        region: selectedRegion,
+        appearance,
+        clothingStyle,
+        visualPrompt: promptText,
+        negativePrompt,
+        seed,
+        evaluationOnly: true,
+        evaluationConfirmed: true,
+        evaluationPurpose: evalPurpose.trim(),
+      });
+      setPreviewUrl(res.previewImageUrl || res.portraitUrl);
+      setPreviewMeta(res);
+      setStatusBanner({
+        type: 'info',
+        text: `Evaluation-only preview generated for "${name.trim()}" (Seed: ${res.seed}). Not approved for commercial distribution.`,
+      });
+    } catch (err: any) {
+      setPreviewError(err?.message || 'Evaluation-only SDXL preview failed.');
     } finally {
       setPreviewLoading(false);
     }
@@ -469,6 +520,7 @@ export function CharactersStudio({
     setSavingChar(true);
     setStatusBanner(null);
     try {
+      const evalProv = previewMeta?.evaluationProvenance;
       const created = await api('POST', '/characters/generate-entity', {
         brandId: selectedBrandId,
         name: name.trim(),
@@ -483,15 +535,23 @@ export function CharactersStudio({
         negativePrompt,
         seed,
         referenceImage: previewUrl || undefined,
+        ...(evalProv
+          ? {
+              evaluationOnly: true,
+              evaluationConfirmed: true,
+              evaluationPurpose: evalProv.evaluationPurpose || evalPurpose.trim(),
+            }
+          : {}),
       });
+      const saved = created?.character || created;
       setStatusBanner({
         type: 'success',
-        text: `Saved "${created.name}" to Character Library (${created.generationModel || 'saved'}).`,
+        text: `Saved "${saved?.name || name.trim()}" to Character Library (${saved?.generationModel || 'saved'}).`,
       });
       setPreviewUrl(null);
       setPreviewMeta(null);
       await loadLibrary();
-      setSelectedCharacterId(created.id);
+      if (saved?.id) setSelectedCharacterId(saved.id);
     } catch (err: any) {
       setStatusBanner({ type: 'error', text: err?.message || 'Failed to save character.' });
     } finally {
@@ -841,7 +901,7 @@ export function CharactersStudio({
               }}
             >
               <div>
-                <b>Local SDXL preview disabled ({sdxlGate.status}):</b> {sdxlGate.reason || 'Unavailable on this machine.'}
+                <b>Photorealistic neural portrait generation disabled ({sdxlGate.status}):</b> {sdxlGate.reason || 'Unavailable on this machine.'}
               </div>
               {sdxlGate.gates && (
                 <div style={{ marginTop: 4, color: '#cbd5e1', fontSize: 10 }}>
@@ -852,8 +912,58 @@ export function CharactersStudio({
                 </div>
               )}
               <div style={{ marginTop: 4, color: '#93c5fd' }}>
-                Safe fallback active: saving uses <b>Auravo Local Vector ({sdxlGate.gates?.fallbackProviderId || 'AURAVO_LOCAL_VECTOR_V1'})</b>.
+                Illustrative Vector Fallback (<b>{sdxlGate.gates?.fallbackProviderId || 'AURAVO_LOCAL_VECTOR_V1'}</b>) produces stylized 2D illustrations only — not realistic human portraits. Your character prompt and identity metadata are preserved for later neural generation.
               </div>
+              {(authRole === 'ROOT_ADMIN' || authRole === 'SYSTEM_ADMIN') &&
+                sdxlGate.status === 'UNAVAILABLE_LICENCE' &&
+                sdxlGate.gates?.provenanceStatus === 'VERIFIED' && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 10px',
+                      borderRadius: 6,
+                      background: 'rgba(15, 23, 42, 0.85)',
+                      border: '1px solid #475569',
+                      color: '#e2e8f0',
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>
+                      Internal Developer Evaluation Mode (Admin Only — Non-Commercial)
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={evalConfirmed}
+                        onChange={(e) => setEvalConfirmed(e.target.checked)}
+                      />
+                      <span>I confirm this run is evaluation-only under CreativeML Open RAIL++-M (not commercially cleared).</span>
+                    </label>
+                    <input
+                      value={evalPurpose}
+                      onChange={(e) => setEvalPurpose(e.target.value)}
+                      placeholder="Document evaluation purpose (min 10 chars)"
+                      style={{
+                        width: '100%',
+                        padding: '6px 8px',
+                        borderRadius: 4,
+                        background: '#090d16',
+                        color: '#f8fafc',
+                        border: '1px solid #334155',
+                        fontSize: 11,
+                        marginBottom: 6,
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={previewLoading || savingChar || !evalConfirmed || evalPurpose.trim().length < 10}
+                      onClick={handleGenerateEvaluationPreview}
+                      style={{ padding: '6px 10px', fontSize: 11 }}
+                    >
+                      {previewLoading ? 'Running Evaluation...' : 'Run Evaluation-Only SDXL Portrait'}
+                    </button>
+                  </div>
+                )}
             </div>
           )}
 
@@ -890,10 +1000,21 @@ export function CharactersStudio({
             <button
               type="submit"
               className="btn btn-gold"
-              disabled={savingChar || previewLoading || !vectorGate.allowed}
-              style={{ flex: 1, minWidth: 160, padding: '10px 14px', fontWeight: 700 }}
+              disabled={savingChar || previewLoading || (!previewUrl && !sdxlGate.allowed)}
+              title={
+                !previewUrl && !sdxlGate.allowed
+                  ? 'Neural portrait generation is unavailable; generate a portrait via an available neural provider before saving.'
+                  : 'Save character entity to library'
+              }
+              style={{
+                flex: 1,
+                minWidth: 160,
+                padding: '10px 14px',
+                fontWeight: 700,
+                opacity: !previewUrl && !sdxlGate.allowed ? 0.5 : 1,
+              }}
             >
-              {savingChar ? 'Saving...' : previewUrl ? 'Approve & Save Character' : 'Save Character (Vector)'}
+              {savingChar ? 'Saving...' : previewUrl ? 'Approve & Save Character' : sdxlGate.allowed ? 'Generate & Save Neural Character' : 'Neural Save Unavailable'}
             </button>
           </div>
 
@@ -929,6 +1050,11 @@ export function CharactersStudio({
               <div style={{ marginTop: 4, fontSize: 11, color: '#94a3b8' }}>
                 Template: {comfyJob.workflowTemplateId} (v{comfyJob.workflowVersion}) · SHA-256: {String(comfyJob.workflowSha256 || '').slice(0, 16)}…
               </div>
+              {comfyJob.errorMessage && (
+                <div style={{ marginTop: 4, fontSize: 11, color: '#fca5a5' }}>
+                  {comfyJob.errorMessage}
+                </div>
+              )}
             </div>
           )}
         </form>
@@ -977,6 +1103,25 @@ export function CharactersStudio({
               {isShowingUnsavedPreview ? 'UNSAVED PREVIEW' : selectedCharacter ? 'SAVED IN LIBRARY' : 'EMPTY'}
             </span>
           </div>
+
+          {((isShowingUnsavedPreview && previewMeta?.evaluationProvenance) ||
+            (!isShowingUnsavedPreview &&
+              (parseJsonSafe<Record<string, any>>(selectedCharacter?.metadata, {}).evaluationOnly ||
+                parseJsonSafe<Record<string, any>>(selectedCharacter?.generationParameters, {}).evaluationOnly))) && (
+            <div
+              style={{
+                padding: '8px 10px',
+                borderRadius: 8,
+                background: 'rgba(239, 68, 68, 0.14)',
+                border: '1px solid rgba(248, 113, 113, 0.45)',
+                color: '#fecaca',
+                fontSize: 11,
+                fontWeight: 700,
+              }}
+            >
+              EVALUATION ONLY — CreativeML Open RAIL++-M — NOT APPROVED FOR COMMERCIAL DISTRIBUTION.
+            </div>
+          )}
 
           {previewLoading ? (
             <div
@@ -1272,8 +1417,16 @@ export function CharactersStudio({
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
                         {c.generationModel && (
-                          <span style={{ fontSize: 10, background: '#1e293b', color: '#38bdf8', padding: '2px 6px', borderRadius: 4 }}>
-                            {c.generationModel}
+                          <span
+                            style={{
+                              fontSize: 10,
+                              background: c.generationModel.includes('VECTOR') ? 'rgba(245, 158, 11, 0.16)' : '#1e293b',
+                              color: c.generationModel.includes('VECTOR') ? '#fbbf24' : '#38bdf8',
+                              padding: '2px 6px',
+                              borderRadius: 4,
+                            }}
+                          >
+                            {c.generationModel.includes('VECTOR') ? `2D Vector Illustration (${c.generationModel})` : c.generationModel}
                           </span>
                         )}
                         <span style={{ fontSize: 10, color: '#64748b' }}>{formatDate(c.createdAt)}</span>

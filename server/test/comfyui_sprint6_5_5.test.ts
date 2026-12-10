@@ -108,6 +108,7 @@ test('Sprint 6.5.5: ComfyUI cancellation contract (prompt_id scoping, queue dele
       adapter: new ComfyUIAdapter({ transport: stickyTransport }),
       storageDir: tmpStorage,
       pollIntervalMs: 15,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const jA = svcA.enqueueJob(1, { prompt: 'Sticky job' });
     for (let i = 0; i < 30; i++) {
@@ -152,6 +153,7 @@ test('Sprint 6.5.5: ComfyUI cancellation contract (prompt_id scoping, queue dele
       adapter: new ComfyUIAdapter({ transport: pendingTransport }),
       storageDir: tmpStorage,
       pollIntervalMs: 15,
+      hostMetrics: { totalRamBytes: 18 * 1024 ** 3, availableRamBytes: 12 * 1024 ** 3, freeDiskBytes: 50 * 1024 ** 3 },
     });
     const jB = svcB.enqueueJob(1, { prompt: 'Pending job' });
     for (let i = 0; i < 30; i++) {

@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DB } from '../db.js';
 import type { ResourceCoordinator } from '../coordinator/coordinator.js';
-import type { Reservation } from '../coordinator/types.js';
+import {
+  withResourceAdmission,
+  WORKLOAD_PROFILES,
+  ResourceAdmissionError,
+  type AdmissionHostMetrics,
+  type StructuredResourceErrorCode,
+} from '../runtime/resource_admission.js';
 import {
   ComfyUIAdapter,
   ComfyUIAdapterError,
@@ -100,6 +106,7 @@ export interface ComfyUIJobSnapshot {
   result: ComfyUIGenerationResult | null;
   errorCode:
     | ComfyUIAdapterErrorCode
+    | StructuredResourceErrorCode
     | 'ADMISSION_FAILED'
     | 'INTERRUPTED_BY_RESTART'
     | 'INTERNAL_ERROR'
@@ -128,6 +135,7 @@ export interface ComfyUIImageJobServiceOptions {
   pollIntervalMs?: number;
   jobTimeoutMs?: number;
   admissionTimeoutMs?: number;
+  hostMetrics?: AdmissionHostMetrics;
 }
 
 function isTerminalState(state: ComfyUIJobState): boolean {
@@ -142,6 +150,7 @@ export class ComfyUIImageJobService {
   private readonly pollIntervalMs: number;
   private readonly jobTimeoutMs: number;
   private readonly admissionTimeoutMs: number;
+  private readonly hostMetrics?: AdmissionHostMetrics;
   private readonly jobs = new Map<string, InternalJobRecord>();
   private readonly hasTable: boolean;
 
@@ -153,6 +162,7 @@ export class ComfyUIImageJobService {
     this.pollIntervalMs = options.pollIntervalMs ?? 250;
     this.jobTimeoutMs = options.jobTimeoutMs ?? 180_000;
     this.admissionTimeoutMs = options.admissionTimeoutMs ?? 30_000;
+    this.hostMetrics = options.hostMetrics;
 
     this.hasTable = Boolean(
       this.db &&
@@ -544,7 +554,6 @@ export class ComfyUIImageJobService {
   private async runJob(record: InternalJobRecord): Promise<void> {
     const { snapshot, builtWorkflow, abortController } = record;
     const ownerTag = `comfyui:${snapshot.jobId}`;
-    let reservation: Reservation | null = null;
 
     const checkCancelled = () => {
       if (abortController.signal.aborted || snapshot.state === 'CANCELLED') {
@@ -559,23 +568,15 @@ export class ComfyUIImageJobService {
       snapshot.state = 'PREPARING';
       snapshot.startedAt = new Date().toISOString();
       snapshot.stageDetail = this.coordinator
-        ? 'Requesting exclusive SDXL resource admission (draining Ollama if active)'
-        : 'Checking ComfyUI worker health';
+        ? 'Checking live SDXL resource headroom & requesting exclusive admission'
+        : 'Checking live SDXL resource headroom & ComfyUI worker health';
       this.persistUpdate(snapshot);
 
-      if (this.coordinator) {
-        reservation = await this.coordinator.acquire('SDXL', ownerTag, {
-          timeoutMs: this.admissionTimeoutMs,
-          metadata: {
-            jobId: snapshot.jobId,
-            generationRequestId: snapshot.generationRequestId,
-            characterId: snapshot.characterId,
-            workflowTemplateId: snapshot.workflowTemplateId,
-            workflowVersion: snapshot.workflowVersion,
-            workflowSha256: snapshot.workflowSha256,
-          },
-        });
-      }
+      await withResourceAdmission(
+        this.coordinator,
+        WORKLOAD_PROFILES.SDXL,
+        ownerTag,
+        async () => {
 
       checkCancelled();
 
@@ -713,6 +714,14 @@ export class ComfyUIImageJobService {
         provenance: snapshot.provenance,
       };
       this.persistUpdate(snapshot);
+        },
+        {
+          enforceHeadroom: true,
+          hostMetrics: this.hostMetrics,
+          timeoutMs: this.admissionTimeoutMs,
+          signal: abortController.signal,
+        }
+      );
     } catch (err: any) {
       if (snapshot.state === 'CANCELLED' || err?.code === 'COMFYUI_CANCELLED') {
         snapshot.state = 'CANCELLED';
@@ -725,6 +734,12 @@ export class ComfyUIImageJobService {
         snapshot.errorCode = 'COMFYUI_CANCELLED';
         snapshot.errorMessage = err?.message || 'Image generation job was cancelled.';
         snapshot.retryable = true;
+      } else if (err instanceof ResourceAdmissionError) {
+        snapshot.state = 'FAILED';
+        snapshot.stageDetail = `Blocked (${err.code})`;
+        snapshot.errorCode = err.code;
+        snapshot.errorMessage = err.message;
+        snapshot.retryable = err.retryable;
       } else if (err instanceof ComfyUIAdapterError) {
         snapshot.state = 'FAILED';
         snapshot.stageDetail = `Failed (${err.code})`;
@@ -740,14 +755,6 @@ export class ComfyUIImageJobService {
       }
       snapshot.completedAt = snapshot.completedAt || new Date().toISOString();
       this.persistUpdate(snapshot);
-    } finally {
-      if (reservation) {
-        try {
-          await reservation.release();
-        } catch {
-          // Avoid masking job status; coordinator recovery handles any stuck release
-        }
-      }
     }
   }
 }

@@ -519,3 +519,103 @@ export async function verifySdxlBundle(options?: {
     failureReasons,
   };
 }
+
+export interface IpAdapterBundleVerification {
+  manifestLoaded: boolean;
+  manifestPath: string | null;
+  ipAdapter: SingleModelVerification;
+  fileStatus: FileExistenceStatus;
+  hashStatus: HashVerificationStatus;
+  provenanceStatus: SourceProvenanceStatus;
+  licenceStatus: LicenceVerificationStatus;
+  commercialCleared: boolean;
+  commercialReviewStatus: CommercialReviewStatus;
+  adapterSha256: string | null;
+  imageEncoderSha256: string | null;
+  allProvenanceCleared: boolean;
+  failureReasons: string[];
+}
+
+export async function verifyIpAdapterBundle(options?: {
+  manifestPath?: string;
+  cacheDirs?: string[];
+}): Promise<IpAdapterBundleVerification> {
+  const manifestPath = options?.manifestPath ?? getDefaultManifestPath();
+  const home = os.homedir();
+  const cacheDirs = options?.cacheDirs ?? [
+    process.env.AURAVO_MODEL_CACHE || path.join(home, '.local', 'share', 'auravo', 'models', 'phase2b', 'cache'),
+    path.join(home, '.cache', 'huggingface', 'hub'),
+  ];
+  const manifest = loadApprovedModelsManifest(manifestPath);
+
+  if (!manifest) {
+    const missing = makeMissingModelResult('ip-adapter-plus-face-sdxl-vit-h', 'h94/IP-Adapter');
+    return {
+      manifestLoaded: false,
+      manifestPath,
+      ipAdapter: missing,
+      fileStatus: 'MISSING',
+      hashStatus: 'UNVERIFIED',
+      provenanceStatus: 'UNVERIFIED',
+      licenceStatus: 'UNVERIFIED',
+      commercialCleared: false,
+      commercialReviewStatus: 'REVIEW_REQUIRED',
+      adapterSha256: null,
+      imageEncoderSha256: null,
+      allProvenanceCleared: false,
+      failureReasons: [`Approved model manifest missing or invalid at ${manifestPath}.`],
+    };
+  }
+
+  const entry = manifest.models.find((m) => m.modelId === 'ip-adapter-plus-face-sdxl-vit-h');
+  if (!entry) {
+    const missing = makeMissingModelResult('ip-adapter-plus-face-sdxl-vit-h', 'h94/IP-Adapter');
+    return {
+      manifestLoaded: true,
+      manifestPath,
+      ipAdapter: missing,
+      fileStatus: 'MISSING',
+      hashStatus: 'UNVERIFIED',
+      provenanceStatus: 'UNVERIFIED',
+      licenceStatus: 'UNVERIFIED',
+      commercialCleared: false,
+      commercialReviewStatus: 'REVIEW_REQUIRED',
+      adapterSha256: null,
+      imageEncoderSha256: null,
+      allProvenanceCleared: false,
+      failureReasons: ['ip-adapter-plus-face-sdxl-vit-h entry missing from approved_models.json.'],
+    };
+  }
+
+  const adapterFile = entry.files.find((f) => f.path === 'sdxl_models/ip-adapter-plus-face_sdxl_vit-h.safetensors');
+  const encoderFile = entry.files.find((f) => f.path === 'models/image_encoder/model.safetensors');
+  const verification = await verifySingleManifestModel(entry, cacheDirs);
+  const reasons = [...verification.reasons];
+
+  if (!adapterFile || !encoderFile) {
+    reasons.push('h94/IP-Adapter manifest entry must include both ip-adapter-plus-face_sdxl_vit-h.safetensors and models/image_encoder/model.safetensors.');
+  }
+
+  const allProvenanceCleared =
+    verification.fileStatus === 'PRESENT' &&
+    verification.hashStatus === 'VERIFIED' &&
+    verification.provenanceStatus === 'VERIFIED' &&
+    Boolean(adapterFile) &&
+    Boolean(encoderFile);
+
+  return {
+    manifestLoaded: true,
+    manifestPath,
+    ipAdapter: verification,
+    fileStatus: verification.fileStatus,
+    hashStatus: verification.hashStatus,
+    provenanceStatus: verification.provenanceStatus,
+    licenceStatus: verification.licenceStatus,
+    commercialCleared: verification.commercialCleared,
+    commercialReviewStatus: verification.commercialReviewStatus,
+    adapterSha256: adapterFile?.sha256 ?? null,
+    imageEncoderSha256: encoderFile?.sha256 ?? null,
+    allProvenanceCleared,
+    failureReasons: reasons,
+  };
+}

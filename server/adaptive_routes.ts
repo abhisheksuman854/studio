@@ -205,10 +205,21 @@ export function createAdaptiveRouter(
     const format = req.query.format === 'v2' ? 'v2' : 'v1';
     if (format === 'v2') {
       const includeAssets = req.query.includeAssets !== '0' && req.query.includeAssets !== 'false';
-      const pkgV2 = buildPortableProjectPackageV2(db, id, userId, state.activeProfile, {
-        storageRoot,
-        includeAssets,
-      });
+      let pkgV2: ReturnType<typeof buildPortableProjectPackageV2> = null;
+      try {
+        pkgV2 = buildPortableProjectPackageV2(db, id, userId, state.activeProfile, {
+          storageRoot,
+          includeAssets,
+        });
+      } catch (err: any) {
+        if (String(err?.message || '').startsWith('EVALUATION_ONLY_EXPORT_BLOCKED:')) {
+          return res.status(403).json({
+            error: 'EVALUATION_ONLY_EXPORT_BLOCKED',
+            message: err.message,
+          });
+        }
+        throw err;
+      }
       if (!pkgV2) return res.status(404).json({ error: 'Project not found' });
 
       const safeSlug = pkgV2.project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'auravo-project';
@@ -233,7 +244,32 @@ export function createAdaptiveRouter(
       });
     }
 
-    const pkg = buildPortableProjectPackage(db, id, userId, state.activeProfile, storageRoot);
+    let pkg: ReturnType<typeof buildPortableProjectPackage> = null;
+    try {
+      const projRow = db.prepare('SELECT characterId, metadata FROM projects WHERE id = ? AND ownerId = ?').get(id, userId) as any;
+      if (projRow) {
+        const evalRows = db
+          .prepare(
+            `SELECT id, name FROM characters WHERE ownerId = ? AND (json_extract(metadata, '$.evaluationOnly') = 1 OR json_extract(generationParameters, '$.evaluationOnly') = 1)`
+          )
+          .all(userId) as Array<{ id: number; name: string }>;
+        if (evalRows.length > 0 && evalRows.some((c) => c.id === projRow.characterId || String(projRow.metadata || '').includes(`"id":${c.id}`))) {
+          return res.status(403).json({
+            error: 'EVALUATION_ONLY_EXPORT_BLOCKED',
+            message: 'Evaluation-only assets cannot be included in commercial export packages.',
+          });
+        }
+      }
+      pkg = buildPortableProjectPackage(db, id, userId, state.activeProfile, storageRoot);
+    } catch (err: any) {
+      if (String(err?.message || '').startsWith('EVALUATION_ONLY_EXPORT_BLOCKED:')) {
+        return res.status(403).json({
+          error: 'EVALUATION_ONLY_EXPORT_BLOCKED',
+          message: err.message,
+        });
+      }
+      throw err;
+    }
     if (!pkg) return res.status(404).json({ error: 'Project not found' });
 
     res.json({ ok: true, package: pkg });

@@ -596,9 +596,31 @@ export function buildPortableProjectPackageV2(
   if (charIdSet.size > 0) {
     const ids = Array.from(charIdSet);
     const chars = db
-      .prepare(`SELECT id, name, description, referenceImage FROM characters WHERE ownerId = ? AND id IN (${ids.map(() => '?').join(',')})`)
+      .prepare(
+        `SELECT id, name, description, referenceImage, metadata, generationParameters FROM characters WHERE ownerId = ? AND id IN (${ids.map(() => '?').join(',')})`
+      )
       .all(ownerId, ...ids) as any[];
     for (const ch of chars) {
+      let charMeta: Record<string, any> = {};
+      let charGenParams: Record<string, any> = {};
+      try {
+        charMeta = typeof ch.metadata === 'string' ? JSON.parse(ch.metadata || '{}') : (ch.metadata || {});
+      } catch {
+        charMeta = {};
+      }
+      try {
+        charGenParams =
+          typeof ch.generationParameters === 'string'
+            ? JSON.parse(ch.generationParameters || '{}')
+            : (ch.generationParameters || {});
+      } catch {
+        charGenParams = {};
+      }
+      if (charMeta.evaluationOnly === true || charGenParams.evaluationOnly === true) {
+        throw new Error(
+          `EVALUATION_ONLY_EXPORT_BLOCKED: Character "${ch.name}" (#${ch.id}) is evaluation-only and cannot be exported in commercial packages.`
+        );
+      }
       const portraitRel = ch.referenceImage ? resolveMediaUrlToRelative(String(ch.referenceImage)) : null;
       charCandidates.push({
         id: Number(ch.id),
